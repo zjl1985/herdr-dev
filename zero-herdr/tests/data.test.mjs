@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, parseGitStatus, parseKimiUsage, quotaPace, taskTitle, cleanTitle, isValidModelOption, switchLanded } from "../mods/zero-herdr/data.js";
+import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, normalizeServiceTier, parseCodexTerminalState, parseGitStatus, parseKimiUsage, quotaPace, speedCliArg, speedMultiplier, speedOptionsForModel, speedProfile, taskTitle, cleanTitle, isValidModelOption, switchLanded } from "../mods/zero-herdr/data.js";
 
 test("folder shortens home paths", () => {
   assert.equal(folder(null, "/h"), "");
@@ -122,12 +122,86 @@ test("isValidModelOption guards the switch command", () => {
   assert.equal(isValidModelOption(null), false);
 });
 
-test("switchLanded detects confirmed model/effort only", () => {
+test("switchLanded detects confirmed model/effort/speed only", () => {
   const pick = { kind: "model", value: "gpt-6-astra" };
   assert.equal(switchLanded({ model: "gpt-6-astra", effort: "high" }, pick), true);
   assert.equal(switchLanded({ model: "gpt-5" }, pick), false);
   assert.equal(switchLanded(null, pick), false);
   assert.equal(switchLanded({ effort: "high" }, { kind: "effort", value: "high" }), true);
   assert.equal(switchLanded({ effort: "low" }, { kind: "effort", value: "high" }), false);
+  assert.equal(switchLanded({ serviceTier: "priority" }, { kind: "speed", value: "priority" }), true);
+  assert.equal(switchLanded({ serviceTier: "priority" }, { kind: "speed", value: "fast" }), true);
+  assert.equal(switchLanded({ serviceTier: "default" }, { kind: "speed", value: "standard" }), true);
+  assert.equal(switchLanded({ serviceTier: "default" }, { kind: "speed", value: "priority" }), false);
   assert.equal(switchLanded({ model: "x" }, { kind: "banana", value: "x" }), false);
+});
+
+test("speed tier helpers map Codex service_tier values, multipliers and options", () => {
+  assert.equal(normalizeServiceTier(null), "default");
+  assert.equal(normalizeServiceTier("standard"), "default");
+  assert.equal(normalizeServiceTier("fast"), "priority");
+  assert.equal(normalizeServiceTier("priority"), "priority");
+  assert.equal(normalizeServiceTier("flex"), "flex");
+  assert.equal(normalizeServiceTier("ultra-fast"), "ultrafast");
+
+  assert.equal(speedCliArg("default"), "standard");
+  assert.equal(speedCliArg("priority"), "fast");
+  assert.equal(speedCliArg("flex"), "flex");
+  assert.equal(speedCliArg("ultrafast"), "ultrafast");
+
+  assert.equal(speedMultiplier("2x speed, increased usage"), "2×");
+  assert.equal(speedMultiplier("1.5x speed"), "1.5×");
+  assert.equal(speedMultiplier("no multiplier"), null);
+
+  const meta = {
+    id: "gpt-6.2-sol",
+    serviceTiers: [{ id: "priority", name: "Fast", description: "2x speed, increased usage" }],
+  };
+  const fast = speedProfile("priority", meta);
+  assert.equal(fast.label, "Fast");
+  assert.equal(fast.badge, "2×");
+  assert.equal(fast.boosted, true);
+  assert.equal(fast.colorKey, "accent");
+
+  const std = speedProfile("default", meta);
+  assert.equal(std.label, "Standard");
+  assert.equal(std.badge, "1×");
+  assert.equal(std.boosted, false);
+
+  const options = speedOptionsForModel(meta, "priority");
+  assert.deepEqual(options.map((o) => [o.id, o.selected, o.badge]), [
+    ["default", false, "1×"],
+    ["priority", true, "2×"],
+  ]);
+
+  const withFlex = speedOptionsForModel(meta, "flex");
+  assert.deepEqual(withFlex.map((o) => [o.id, o.selected]), [
+    ["default", false],
+    ["priority", false],
+    ["flex", true],
+  ]);
+});
+
+test("parseCodexTerminalState reads live model, effort and speed from Codex TUI screen", () => {
+  const models = [
+    { id: "gpt-6.2-sol", name: "GPT-6.2-Sol" },
+    { id: "gpt-6.2-astra", name: "GPT-6.2-Astra" },
+  ];
+  assert.deepEqual(
+    parseCodexTerminalState("• Model changed to gpt-6.2-sol low fast for this session only", models),
+    { model: "gpt-6.2-sol", effort: "low", serviceTier: "priority" }
+  );
+  assert.deepEqual(
+    parseCodexTerminalState("GPT-6.2-Sol medium fast · ~/code/gd_skills", models),
+    { model: "gpt-6.2-sol", effort: "medium", serviceTier: "priority" }
+  );
+  assert.deepEqual(
+    parseCodexTerminalState("GPT-6.2-Astra high · ~/code/gd_skills", models),
+    { model: "gpt-6.2-astra", effort: "high", serviceTier: "default" }
+  );
+  assert.deepEqual(
+    parseCodexTerminalState("model: gpt-6.2-sol high /model to change", models),
+    { model: "gpt-6.2-sol", effort: "high", serviceTier: null }
+  );
+  assert.equal(parseCodexTerminalState("just normal chat text fast", models), null);
 });

@@ -162,14 +162,205 @@ export function effortProfile(effort) {
   return { level: 2, bars: 2, label, short: label, hint: "Reasoning effort", tier: "mid", colorKey: "accent" };
 }
 
-/** E02: model/effort identifiers accepted into the switch command. */
+/** E02: model/effort/speed identifiers accepted into the switch command. */
 export function isValidModelOption(value) {
   return /^[a-zA-Z0-9._-]+$/.test(String(value ?? ""));
 }
 
+/** Canonical Codex service tier key: default | priority | flex | ultrafast. */
+export function normalizeServiceTier(tier) {
+  if (tier == null || tier === "") return "default";
+  const key = String(tier).trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (key === "default" || key === "standard" || key === "normal" || key === "auto") return "default";
+  if (key === "priority" || key === "fast") return "priority";
+  if (key === "flex") return "flex";
+  if (key === "ultrafast" || key === "ultra_fast") return "ultrafast";
+  return key;
+}
+
+/** CLI value accepted by Codex `/model --speed=<tier>`. */
+export function speedCliArg(tier) {
+  const key = normalizeServiceTier(tier);
+  if (key === "default") return "standard";
+  if (key === "priority") return "fast";
+  return key;
+}
+
+/** Extract compact multiplier badge ("2×", "1.5×") from a tier description. */
+export function speedMultiplier(description) {
+  const match = /\b(\d+(?:\.\d+)?)x\b/i.exec(String(description ?? ""));
+  return match ? `${match[1]}×` : null;
+}
+
+/** Semantic profile for a Codex service tier / speed mode. */
+export function speedProfile(tier, modelMeta = null) {
+  const id = normalizeServiceTier(tier);
+  const catalogTier = (modelMeta?.serviceTiers ?? []).find(
+    (entry) => normalizeServiceTier(entry?.id ?? entry?.name) === id
+  );
+  const mult = speedMultiplier(catalogTier?.description);
+  if (id === "priority") {
+    return {
+      id,
+      cliArg: "fast",
+      label: catalogTier?.name || "Fast",
+      short: catalogTier?.name || "Fast",
+      badge: mult || "Fast",
+      bars: 2,
+      hint: catalogTier?.description || "Faster responses, increased usage",
+      colorKey: "accent",
+      boosted: true,
+      shimmer: 2200,
+    };
+  }
+  if (id === "ultrafast") {
+    return {
+      id,
+      cliArg: "ultrafast",
+      label: catalogTier?.name || "Ultrafast",
+      short: "Ultra",
+      badge: mult || "Ultra",
+      bars: 3,
+      hint: catalogTier?.description || "Fastest available responses",
+      colorKey: "plum",
+      boosted: true,
+      shimmer: 1350,
+    };
+  }
+  if (id === "flex") {
+    return {
+      id,
+      cliArg: "flex",
+      label: catalogTier?.name || "Flex",
+      short: "Flex",
+      badge: "Flex",
+      bars: 1,
+      hint: catalogTier?.description || "Lower cost · flexible latency",
+      colorKey: "teal",
+      boosted: false,
+      shimmer: 0,
+    };
+  }
+  if (id === "default") {
+    return {
+      id: "default",
+      cliArg: "standard",
+      label: "Standard",
+      short: "Standard",
+      badge: "1×",
+      bars: 1,
+      hint: "Standard speed · baseline usage",
+      colorKey: "muted",
+      boosted: false,
+      shimmer: 0,
+    };
+  }
+  const label = catalogTier?.name || id.charAt(0).toUpperCase() + id.slice(1);
+  return {
+    id,
+    cliArg: id,
+    label,
+    short: label,
+    badge: mult || label,
+    bars: 2,
+    hint: catalogTier?.description || "Service tier",
+    colorKey: "amber",
+    boosted: true,
+    shimmer: 2600,
+  };
+}
+
+/** Ordered speed options for the active Codex model, always anchored by Standard. */
+export function speedOptionsForModel(modelMeta, currentTier = "default") {
+  const active = normalizeServiceTier(currentTier);
+  const ids = ["default"];
+  for (const entry of modelMeta?.serviceTiers ?? []) {
+    const id = normalizeServiceTier(entry?.id ?? entry?.name);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  if (active && !ids.includes(active)) ids.push(active);
+  return ids.map((id) => ({ ...speedProfile(id, modelMeta), selected: id === active }));
+}
+
+/** Parse live model/effort/speed from a Codex terminal screen (new sessions before first rollout). */
+export function parseCodexTerminalState(screen, models = []) {
+  if (!screen) return null;
+  const EFFORT_SET = new Set(["none", "off", "minimal", "min", "low", "medium", "med", "high", "xhigh", "max", "ultra"]);
+  const SPEED_SET = new Set(["standard", "default", "fast", "priority", "flex", "ultrafast"]);
+  const aliasToId = new Map();
+  for (const m of models ?? []) {
+    if (m?.id) aliasToId.set(String(m.id).toLowerCase(), m.id);
+    if (m?.name) aliasToId.set(String(m.name).toLowerCase(), m.id ?? m.name);
+  }
+  const resolveModel = (token) => aliasToId.get(String(token ?? "").toLowerCase()) ?? token;
+
+  let found = null;
+  for (const rawLine of String(screen).split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // 1. Explicit switch confirmation line printed by Codex TUI:
+    //    "• Model changed to gpt-6.2-sol low fast for this session only"
+    const changed = /Model changed to\s+([a-zA-Z0-9._-]+)((?:\s+[a-zA-Z0-9_-]+){0,3})/i.exec(line);
+    if (changed) {
+      const model = resolveModel(changed[1]);
+      const rest = (changed[2] ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let effort = null;
+      let serviceTier = null;
+      for (const tok of rest) {
+        if (tok === "for" || tok === "this") break;
+        const clean = tok.replace(/-/g, "");
+        if (!effort && EFFORT_SET.has(clean)) effort = clean;
+        else if (!serviceTier && SPEED_SET.has(clean)) serviceTier = normalizeServiceTier(clean);
+      }
+      found = {
+        model: model || found?.model || null,
+        effort: effort || found?.effort || null,
+        serviceTier: serviceTier || found?.serviceTier || null,
+      };
+      continue;
+    }
+
+    // 2. Startup banner or bottom status bar line:
+    //    "model: gpt-6.2-sol medium /model to change"
+    //    "GPT-6.2-Sol medium fast · ~/code/gd_skills"
+    const banner = /^model:\s+([a-zA-Z0-9._-]+)((?:\s+[a-zA-Z0-9_-]+){0,2})/i.exec(line);
+    const footer = !banner && line.includes("·")
+      ? /^([a-zA-Z0-9._-]+(?:\s+[a-zA-Z0-9._-]+)?)\s+(none|off|minimal|min|low|medium|med|high|xhigh|max|ultra)(?:\s+(standard|default|fast|priority|flex|ultrafast))?\s*·/i.exec(line)
+      : null;
+    if (banner) {
+      const model = resolveModel(banner[1]);
+      const rest = (banner[2] ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let effort = null;
+      let serviceTier = null;
+      for (const tok of rest) {
+        const clean = tok.replace(/-/g, "");
+        if (!effort && EFFORT_SET.has(clean)) effort = clean;
+        else if (!serviceTier && SPEED_SET.has(clean)) serviceTier = normalizeServiceTier(clean);
+      }
+      found = {
+        model: model || found?.model || null,
+        effort: effort || found?.effort || null,
+        serviceTier: serviceTier || found?.serviceTier || null,
+      };
+    } else if (footer) {
+      const key = footer[1].trim().toLowerCase();
+      if (aliasToId.size === 0 || aliasToId.has(key)) {
+        found = {
+          model: resolveModel(footer[1].trim()),
+          effort: footer[2].toLowerCase().replace(/-/g, ""),
+          serviceTier: footer[3] ? normalizeServiceTier(footer[3]) : "default",
+        };
+      }
+    }
+  }
+  return found;
+}
+
 /** E06: true when a fresh session payload proves the switch landed. */
 export function switchLanded(data, pick) {
-  if (!data || (pick.kind !== "model" && pick.kind !== "effort")) return false;
+  if (!data || (pick.kind !== "model" && pick.kind !== "effort" && pick.kind !== "speed")) return false;
   if (pick.kind === "model") return data.model === pick.value;
+  if (pick.kind === "speed") return normalizeServiceTier(data.serviceTier) === normalizeServiceTier(pick.value);
   return data.effort === pick.value;
 }

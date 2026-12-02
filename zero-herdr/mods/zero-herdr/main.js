@@ -1,13 +1,13 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, run, shared, setShared, spaces, theme } from "herdr";
+import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, run, settings, shared, setShared, spaces, theme } from "herdr";
 // C11: Z no longer calls setAgentOrder — the drawer owns traversal order.
-import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, parseGitStatus, parseKimiUsage, quotaPace, taskTitle, cleanTitle } from "./data.js";
+import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, normalizeServiceTier, parseCodexTerminalState, parseGitStatus, parseKimiUsage, quotaPace, speedOptionsForModel, speedProfile, taskTitle, cleanTitle } from "./data.js";
 import { T, UI, MONO } from "./zero-tokens.js";
 import { palette, statusInfo } from "./zero-theme.js";
 import { closePanelSmooth, glassOn, gradientLayer, motionOn, openPanelSmooth, panelClosing, panelMotion, programIcon, trackPanelReveal, withAlpha } from "./zero-kit.js";
 import { attemptSwitch, invalidateSwitch, noteCodexData, switchState } from "./switcher.js";
-import { PICK_KEY, SWITCH_KEY, PICKER_KEY } from "./switch-shared.js";
+import { PICK_KEY, SWITCH_KEY, PICKER_KEY, CODEX_SPEED_KEY } from "./switch-shared.js";
 import { cardMaterial } from "./material.js";
 import { readKiroAccountUsage } from "./kiro-usage.js";
 
@@ -84,6 +84,11 @@ export default class ZeroHerdr extends View {
     this.pickerOverlay = null;
     this.pickSeq = null;
     this.switchWatchdog = null;
+    this.switchRefresh = null;
+    this.sharedSpeedJson = null;
+    this.speedTrackWidth = 274;
+    this.codexLiveOverride = null;
+    this.codexLiveChecked = null;
     this.copied = null;
     this.copyTimer = null;
     // C09: Kimi quota cache keeps its account identity and read time.
@@ -122,23 +127,78 @@ export default class ZeroHerdr extends View {
         const pick = shared(PICK_KEY);
         if (!pick || pick.seq === this.pickSeq) continue;
         this.pickSeq = pick.seq;
-        const { lead } = activeTarget();
-        if (!lead || lead.address !== pick.address || programKey(lead) !== "codex") continue;
-        const identity = targetKey(activeTarget());
-        await attemptSwitch(pick, () => targetKey(activeTarget()) === identity);
-        if (switchState()?.state === "awaiting") {
-          this.switchWatchdog = cx.timer.after(10_000, () => {
-            const current = switchState();
-            if (current?.state === "awaiting" && current.seq === pick.seq) {
-              invalidateSwitch("10 秒内未确认，保留原值；未自动重发。");
-              cx.notify();
-            }
-          });
-          this.tasks.push(this.switchWatchdog);
-        }
-        cx.notify();
+        await this.runSwitch(pick, cx);
       }
     });
+  }
+
+  async runSwitch(pick, cx) {
+    const { lead } = activeTarget();
+    if (!lead || lead.address !== pick.address || programKey(lead) !== "codex") return;
+    const identity = targetKey(activeTarget());
+    await attemptSwitch(pick, () => targetKey(activeTarget()) === identity);
+    if (switchState()?.state === "awaiting") {
+      if (this.switchRefresh) try { this.switchRefresh.cancel(); } catch {}
+      this.switchRefresh = cx.timer?.after?.(700, (cx) => {
+        if (this.visible() && switchState()?.state === "awaiting" && switchState()?.seq === pick.seq) {
+          this.refreshSession(cx);
+        }
+      }) ?? null;
+      if (this.switchWatchdog) try { this.switchWatchdog.cancel(); } catch {}
+      this.switchWatchdog = cx.timer?.after?.(10_000, () => {
+        const current = switchState();
+        if (current?.state === "awaiting" && current.seq === pick.seq) {
+          invalidateSwitch("10 秒内未确认，保留原值；未自动重发。");
+          cx.notify();
+        }
+      }) ?? null;
+    }
+    cx.notify();
+  }
+
+  selectSpeed(tierId, address, cx) {
+    const sw = switchState();
+    if (sw?.state === "sending" || sw?.state === "awaiting") return;
+    const m = this.model();
+    const codex = m.adapter === "codex" ? m.codex : null;
+    if (!codex || !address) return;
+    if (normalizeServiceTier(codex.serviceTier) === normalizeServiceTier(tierId)) return;
+    if (this.pickerOverlay) {
+      try { closeOverlay(this.pickerOverlay); } catch {}
+      this.pickerOverlay = null;
+    }
+    setShared(SWITCH_KEY, null);
+    const pick = { seq: Date.now(), kind: "speed", value: tierId, address };
+    this.pickSeq = pick.seq;
+    cx.spawn((cx) => this.runSwitch(pick, cx));
+  }
+
+  syncSharedSpeed(data, address) {
+    let next = null;
+    if (data && address && (data.serviceTier != null || data.model != null)) {
+      const modelMeta = (data.models ?? []).find((mx) => mx.id === data.model) ?? null;
+      const profile = speedProfile(data.serviceTier, modelMeta);
+      next = {
+        address,
+        id: profile.id,
+        label: profile.label,
+        short: profile.short,
+        badge: profile.badge,
+        boosted: profile.boosted,
+        colorKey: profile.colorKey,
+        hint: profile.hint,
+      };
+    }
+    const serialized = JSON.stringify(next);
+    if (serialized === this.sharedSpeedJson) return;
+    // Avoid triggering global cross-mod re-renders when clearing an already empty key
+    // (e.g. switching between Kiro, Antigravity, Kimi, or shell panes).
+    if (next === null && shared(CODEX_SPEED_KEY) == null) {
+      this.sharedSpeedJson = serialized;
+      return;
+    }
+    this.sharedSpeedJson = serialized;
+    setShared(CODEX_SPEED_KEY, next);
   }
 
   /** C10: tasks die with the view (hot reload, layout hide, tab close). */
@@ -166,7 +226,6 @@ export default class ZeroHerdr extends View {
         cx.notify();
       }
     }) ?? null;
-    if (this.copyTimer) this.tasks.push(this.copyTimer);
     cx.notify();
   }
 
@@ -186,9 +245,13 @@ export default class ZeroHerdr extends View {
   async close(_cx) {
     this.closed = true;
     invalidateSwitch("状态面板已关闭，切换已取消。");
-    for (const task of this.tasks) {
-      try { task.cancel(); } catch {}
+    this.syncSharedSpeed(null, null);
+    for (const task of [this.switchRefresh, this.switchWatchdog, this.copyTimer, ...this.tasks]) {
+      if (task) try { task.cancel(); } catch {}
     }
+    this.switchRefresh = null;
+    this.switchWatchdog = null;
+    this.copyTimer = null;
     this.tasks = [];
   }
 
@@ -287,7 +350,10 @@ export default class ZeroHerdr extends View {
       this.setChannel(name, { state: "idle", data: null, message: null, observedAt: null });
     }
     this.kiroCache = null;
+    this.codexLiveOverride = null;
+    this.codexLiveChecked = null;
     invalidateSwitch("目标已切换，切换已取消。");
+    this.syncSharedSpeed(null, null);
     if (this.pickerOverlay) closeOverlay(this.pickerOverlay);
     this.pickerOverlay = null;
     return true;
@@ -323,12 +389,87 @@ export default class ZeroHerdr extends View {
   }
 
   async readCodex(space, lead, pane, cx) {
-    const payload = await this.readSessionChannel("codex", space, lead, pane, () =>
-      exec("node", [appHome() + "/mods/zero-herdr/codex-status.cjs", pane?.cwd ?? "", lead.title ?? ""], { timeout: 5000 }).then((r) => JSON.parse(r.stdout)), cx);
-    if (payload && noteCodexData(payload, lead.address)) {
-      if (this.switchWatchdog) this.switchWatchdog.cancel();
+    const identity = targetKey({ space, lead, pane });
+    const payload = await this.readSessionChannel("codex", space, lead, pane, async () => {
+      const data = await exec("node", [appHome() + "/mods/zero-herdr/codex-status.cjs", pane?.cwd ?? "", lead.title ?? ""], { timeout: 5000 }).then((r) => JSON.parse(r.stdout));
+      if (!data || data.error) return data;
+      if (!data.pendingSession) {
+        this.codexLiveOverride = null;
+        return data;
+      }
+      if (this.codexLiveOverride?.identity === identity) {
+        const live = this.codexLiveOverride.live;
+        return {
+          ...data,
+          model: live.model || data.model,
+          effort: live.effort || data.effort,
+          serviceTier: live.serviceTier || data.serviceTier,
+        };
+      }
+      return data;
+    }, cx);
+    if (!payload) {
+      this.syncSharedSpeed(null, null);
+      return;
+    }
+    this.applyCodexPayload(payload, lead, cx);
+    // Only read the live terminal screen once on first entry to a brand-new
+    // session, or while actively confirming a switch — never on every 3s tick.
+    const awaiting = switchState()?.state === "awaiting" && switchState()?.address === lead?.address;
+    const needInitialLive = Boolean(payload.pendingSession && this.codexLiveChecked !== identity);
+    if ((awaiting || needInitialLive) && lead?.address) {
+      this.codexLiveChecked = identity;
+      this.refineCodexFromTerminal(payload, lead, identity, cx);
+    }
+  }
+
+  applyCodexPayload(payload, lead, cx) {
+    this.syncSharedSpeed(payload, lead?.address);
+    if (noteCodexData(payload, lead?.address)) {
+      if (this.switchRefresh) try { this.switchRefresh.cancel(); } catch {}
+      this.switchRefresh = null;
+      if (this.switchWatchdog) try { this.switchWatchdog.cancel(); } catch {}
       this.switchWatchdog = null;
       cx.notify();
+    }
+  }
+
+  async refineCodexFromTerminal(basePayload, lead, identity, cx) {
+    if (this.busy.codexLive) return;
+    const seq = this.seq.codex ?? 0;
+    this.busy.codexLive = true;
+    try {
+      const screen = (await this.withTimeout(hc(["read", lead.address, "--lines", "40"]), 900, cx))?.stdout ?? "";
+      if (!this.seqCurrent("codex", seq) || identity !== this.targetIdentity || identity !== targetKey(activeTarget())) return;
+      const live = parseCodexTerminalState(screen, basePayload.models);
+      if (!live) return;
+      const prevLive = this.codexLiveOverride?.identity === identity ? this.codexLiveOverride.live : {};
+      const mergedLive = {
+        model: live.model || prevLive.model || null,
+        effort: live.effort || prevLive.effort || null,
+        serviceTier: live.serviceTier || prevLive.serviceTier || null,
+      };
+      if (basePayload.pendingSession) {
+        this.codexLiveOverride = { identity, live: mergedLive };
+      }
+      const merged = {
+        ...basePayload,
+        model: mergedLive.model || basePayload.model,
+        effort: mergedLive.effort || basePayload.effort,
+        serviceTier: mergedLive.serviceTier || basePayload.serviceTier,
+      };
+      const changed = this.setChannel("codex", {
+        state: "ready",
+        message: null,
+        data: merged,
+        observedAt: Date.now(),
+      });
+      this.applyCodexPayload(merged, lead, cx);
+      if (changed) cx.notify();
+    } catch {
+      // Optional refinement: never surface terminal read errors on top of valid config/rollout data.
+    } finally {
+      this.busy.codexLive = false;
     }
   }
 
@@ -517,7 +658,8 @@ export default class ZeroHerdr extends View {
   render(cx) {
     const gone = Date.now() - this.lastRender > HIDDEN_AFTER;
     this.lastRender = Date.now();
-    if (gone && cx) {
+    const targetChanged = this.syncTarget(activeTarget());
+    if ((gone || targetChanged) && this.visible() && cx?.spawn) {
       cx.spawn((cx) => this.refreshSession(cx));
       cx.spawn((cx) => this.refreshGit(cx));
     }
@@ -532,6 +674,10 @@ export default class ZeroHerdr extends View {
     const elapsed = working && tab?.working_since ? formatDuration(Date.now() - tab.working_since) : null;
     const codex = m.codex;
     const isCodex = m.adapter === 'codex';
+    const codexModelMeta = isCodex && codex ? (codex.models ?? []).find(mx => mx.id === codex.model) ?? null : null;
+    const hasCodexSpeed = Boolean(isCodex && codex && (codex.serviceTier != null || codex.model != null));
+    const speedInfo = hasCodexSpeed ? speedProfile(codex.serviceTier, codexModelMeta) : null;
+    const speedOptions = hasCodexSpeed ? speedOptionsForModel(codexModelMeta, codex.serviceTier) : [];
     const effort = codex?.effort ?? m.agy?.effort;
     const effortInfo = effortProfile(effort);
     const rawModel = normalizeModelName(codex?.model ?? m.kiro?.model ?? m.agy?.model, effort);
@@ -666,6 +812,98 @@ export default class ZeroHerdr extends View {
     };
 
     const motionEnabled = motionOn();
+    const speedTone = speedInfo ? effortTone(speedInfo.colorKey) : p.muted;
+    const speedSwitchRow = () => {
+      const busy = switchNotice?.state === 'sending' || switchNotice?.state === 'awaiting';
+      const pendingSpeed = Boolean(busy && switchNotice?.kind === 'speed');
+      const activeTier = pendingSpeed ? normalizeServiceTier(switchNotice.value) : speedInfo.id;
+      const count = Math.max(1, speedOptions.length);
+      const rawIndex = speedOptions.findIndex(opt => opt.id === activeTier);
+      const activeIndex = rawIndex >= 0 ? rawIndex : 0;
+      const activeOpt = speedOptions[activeIndex] ?? speedProfile(activeTier, codexModelMeta);
+      const activeTone = effortTone(activeOpt.colorKey);
+      const isBoosted = Boolean(activeOpt.boosted);
+      const isColored = isBoosted || activeOpt.id === 'flex';
+      const canSwitch = count > 1 && Boolean(lead?.address) && !busy;
+      const pad = 3;
+      const trackW = this.speedTrackWidth || 274;
+      const innerW = Math.max(120, trackW - pad * 2);
+      const slotW = innerW / count;
+      const pillLeft = pad + activeIndex * slotW;
+      const compact = count > 2;
+      const pillGrad = isColored
+        ? grad(withAlpha('#ffffff', '28'), withAlpha('#000000', '22'))
+        : grad(material.switchThumbOffTop ?? p.text, material.switchThumbOffBottom ?? p.text);
+      const activeTextColor = isColored ? p.onAccent : (material.switchThumbOffText ?? p.text);
+      const flapActiveText = isColored ? p.onAccent : p.muted;
+      const flapActiveBg = isColored ? withAlpha('#000000', '24') : (material.flapBg ?? withAlpha('#000000', '24'));
+      const flapActiveCrease = isColored ? withAlpha('#000000', '34') : (material.flapCrease ?? withAlpha('#000000', '38'));
+
+      return div().id('codex-speed-row').relative().overflow_hidden().w_full().h(38).p(pad).rounded_full()
+        .bg(material.switchTrackOff ?? material.well)
+        .border(0.5).border_color(isColored ? withAlpha(activeTone, '66') : (material.switchTrackRim ?? material.wellTopRim))
+        .on_size_change((size, cx) => {
+          const zoom = (typeof settings === 'function' ? settings()?.zoom : 1) || 1;
+          const logical = Math.round((size?.width ?? 0) / zoom);
+          if (logical > 80 && Math.abs(logical - (this.speedTrackWidth || 0)) >= 2) {
+            this.speedTrackWidth = logical;
+            cx.notify();
+          }
+        })
+        // Single physical liquid pill sliding across the track on native GPU springs
+        .child(div().id('codex-speed-liquid-pill').absolute().top(pad).left(pillLeft).w(slotW).h(32).rounded_full().overflow_hidden()
+          .when(motionEnabled, el => el.spring('left', { response: 260, damping: 0.68 }))
+          .bg(isColored ? activeTone : (material.switchThumbOffTop ?? p.text))
+          .border(0.5).border_color(isColored ? withAlpha('#ffffff', '44') : (material.switchThumbOffRim ?? withAlpha('#ffffff', 'cc')))
+          .when(!glass, el => el.shadow_md())
+          .when(Boolean(pillGrad), el => el.child(pillGrad))
+          .when(pendingSpeed && motionEnabled, el =>
+            el.loop('opacity', { from: 0.72, to: 1, period: 680 })))
+        // Interactive foreground labels sitting cleanly over the sliding pill
+        .child(h_flex().relative().size_full().items_center()
+          .children(speedOptions.map((opt, idx) => {
+            const isSelected = idx === activeIndex;
+            const optTone = effortTone(opt.colorKey);
+            const label = compact ? opt.short : opt.label;
+            const showBadge = Boolean(opt.badge) && opt.badge !== label;
+            const labelColor = isSelected ? activeTextColor : p.muted;
+            const tip = `${opt.label} · ${opt.hint}` + (
+              isSelected && !pendingSpeed ? '\nCurrent speed mode'
+                : canSwitch ? `\nClick to switch (/model --speed=${opt.cliArg})`
+                  : ''
+            );
+            const flapFrames = opt.boosted ? ['1×', '·×', opt.badge] : ['2×', '·×', opt.badge];
+            return h_flex().id('codex-speed-' + opt.id).flex_1().min_w(0).h_full()
+              .px(compact ? 6 : 10).gap(5.5).rounded_full().items_center().justify_center()
+              .tooltip(tip)
+              .when(!isSelected && canSwitch, el => el.cursor_pointer()
+                .hover(s => s.bg(withAlpha(p.text, '0a')))
+                .on_click((_e, cx) => this.selectSpeed(opt.id, lead.address, cx)))
+              .when(opt.boosted, row => row.child(
+                icon('bolt', 11.5, isSelected ? activeTextColor : withAlpha(optTone, 'cc'))
+                  .when(isSelected && working && motionEnabled, glyph =>
+                    glyph.loop('opacity', { from: 0.55, to: 1, period: 1000 }))
+              ))
+              .when(!opt.boosted, row => row.child(
+                div().size(5).flex_none().rounded_full().bg(
+                  isSelected
+                    ? activeTextColor
+                    : opt.id === 'flex' ? withAlpha(optTone, 'aa') : p.dim
+                )
+              ))
+              .child(txt(label, 11.5, labelColor).font_weight(isSelected ? 600 : 500).line_height(1).truncate())
+              .when(showBadge, row => row.child(
+                isSelected
+                  ? div().id('speed-flap-' + opt.id).relative().overflow_hidden().flex_none()
+                    .h(18).px(5).rounded(5).flex().items_center().justify_center()
+                    .bg(flapActiveBg)
+                    .child(div().absolute().left(0).right(0).top(8.75).h(0.5).bg(flapActiveCrease))
+                    .child(mono(opt.badge, 9.5, flapActiveText).font_weight(600).line_height(1)
+                      .when(pendingSpeed && motionEnabled, el => el.frames(flapFrames, 100)))
+                  : mono(opt.badge, 9.5, p.dim).line_height(1).flex_none()
+              ));
+          })));
+    };
     const isResting = !lead || lead.status === 'idle' || lead.status === 'unknown';
     const bannerColor = isResting ? (material.idleText ?? stateColor) : stateColor;
     const session = card('session-card')
@@ -683,11 +921,24 @@ export default class ZeroHerdr extends View {
           .when(!motionEnabled, el => el.child(div().absolute().top(3).right(3).size(4.5).rounded_full().bg(p.blocked))))
         .child(action('status-close', 'panel-right', 'Hide status panel', (_e, cx) => closePanelSmooth('zero-herdr', cx))))
       .child(h_flex().id('session-signal-banner').relative().overflow_hidden().w_full().h(34).px(10).rounded(8)
-        .border(0.5).border_color(working || lead?.status === 'blocked' ? withAlpha(stateColor, '48') : material.wellTopRim)
+        .border(0.5).border_color(
+          working || lead?.status === 'blocked' ? withAlpha(stateColor, '48')
+            : speedInfo?.boosted ? withAlpha(speedTone, '44')
+              : material.wellTopRim
+        )
         .bg(material.well).items_center().gap(7)
         .when(Boolean(grad(material.wellTop, material.wellBottom)), el => el.child(grad(material.wellTop, material.wellBottom)))
         .child(txt(lead ? info.label : 'No agent', 11, bannerColor).font_weight(500))
         .when(Boolean(elapsed), el => el.child(mono(elapsed, 10)))
+        .when(Boolean(speedInfo?.boosted), el => el.child(
+          h_flex().id('session-speed-badge').h(18).px(5.5).gap(3.5).rounded(5).flex_none().items_center()
+            .bg(withAlpha(speedTone, '1c'))
+            .border(0.5).border_color(withAlpha(speedTone, '58'))
+            .tooltip(`${speedInfo.label} mode · ${speedInfo.hint}`)
+            .child(icon('bolt', 9.5, speedTone)
+              .when(working && motionEnabled, glyph => glyph.loop('opacity', { from: 0.45, to: 1, period: 1050 })))
+            .child(mono(speedInfo.badge, 9.5, speedTone).font_weight(600).line_height(1))
+        ))
         .child(div().flex_1())
         .child(h_flex().h(16).items_end().gap(2).flex_none().tooltip('Session activity')
           .children([7, 12, 16, 10, 14, 8, 11].map((height, i) => div().id('signal-bar-' + i).w(2).h(working ? height : 3).rounded_full().bg(bannerColor)
@@ -702,12 +953,17 @@ export default class ZeroHerdr extends View {
           .child(mono(this.copied === 'cwd' ? 'Copied path' : (folder(m.cwd, home()) || 'No folder'), 10.5, this.copied === 'cwd' ? p.done : p.muted)
             .min_w(0).flex_1().truncate()))
         .when(Boolean(m.cwd), el => el.child(action('session-open-files', 'sidebar', 'Toggle files panel', (_e, cx) => this.toggleSidePanel('files', cx)))))
-      .when(Boolean(model || effortInfo), el => el.child(h_flex().w_full().gap(6)
-        .when(Boolean(model), row => row.child(modelChip(model, 'Select model')))
-        .when(Boolean(effortInfo), row => row.child(effortChip(effortInfo)))))
+      .when(Boolean(model || effortInfo || (hasCodexSpeed && speedOptions.length > 0)), el => el.child(
+        v_flex().w_full().gap(6)
+          .when(Boolean(model || effortInfo), col => col.child(h_flex().w_full().gap(6)
+            .when(Boolean(model), row => row.child(modelChip(model, 'Select model')))
+            .when(Boolean(effortInfo), row => row.child(effortChip(effortInfo)))))
+          .when(hasCodexSpeed && speedOptions.length > 0, col => col.child(speedSwitchRow()))
+      ))
       .when(Boolean(switchNotice), el => el.child(txt(
         switchNotice.state === 'error' ? (switchNotice.message ?? 'Switch failed')
-          : switchNotice.state === 'sending' ? 'Switching…' : 'Waiting for Codex confirmation…',
+          : switchNotice.state === 'sending' ? (switchNotice.kind === 'speed' ? 'Switching speed…' : 'Switching…')
+            : 'Waiting for Codex confirmation…',
         10.5, switchNotice.state === 'error' ? p.blocked : p.muted)));
     const sessionNotice = m.sessionUnsupported ? 'Remote session · local metrics unavailable'
       : m.sessionEmpty ? 'Waiting for a matching session'

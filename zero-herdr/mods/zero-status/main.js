@@ -1,9 +1,10 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, panes, focused, layout, home, theme, run, window as appWindow, keys } from "herdr";
+import { spaces, agents, panes, focused, layout, home, theme, run, window as appWindow, keys, shared } from "herdr";
 
 import { UI, MONO } from "./zero-tokens.js";
 import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, openPanelSmooth, setGlassMode, syncGlassLayout, withAlpha } from "./zero-kit.js";
+import { CODEX_SPEED_KEY } from "./switch-shared.js";
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -119,6 +120,25 @@ export default class ZeroStatus extends View {
     const rootTree = layout();
     const statusPanel = findNode(rootTree, "zero-herdr");
     const statusOpen = Boolean(statusPanel && !statusPanel.hidden);
+
+    const activeAgent =
+      (foc?.agent ? list.find((a) => a.address === foc.agent) : null) ??
+      (foc?.pane ? list.find((a) => a.pane === foc.pane) : null) ??
+      (foc?.terminal ? list.find((a) => a.address === foc.terminal) : null) ??
+      null;
+    const codexSpeed = shared(CODEX_SPEED_KEY);
+    const showCodexSpeed = Boolean(
+      codexSpeed &&
+      activeAgent &&
+      activeAgent.address === codexSpeed.address &&
+      (activeAgent.app === "codex" || activeAgent.program?.key === "codex")
+    );
+    const speedColor =
+      codexSpeed?.colorKey === "plum" ? (t.ansi5 ?? t.accent)
+      : codexSpeed?.colorKey === "teal" ? (t.ansi6 ?? t.done)
+      : codexSpeed?.colorKey === "amber" ? (t.ansi3 ?? t.accent)
+      : codexSpeed?.boosted ? t.accent
+      : t.dim;
 
     // 动态 Agent 聚合状态色与文案
     const urgentStatus =
@@ -262,6 +282,71 @@ export default class ZeroStatus extends View {
       )
       .child(sep(t))
       .child(agentPill)
+      .when(showCodexSpeed, (bar) =>
+        bar
+          .child(sep(t))
+          .child(
+            pill(
+              "zero-status-codex-speed",
+              t,
+              `Codex ${codexSpeed.label} · ${codexSpeed.hint}` +
+                (statusOpen ? "" : "\nClick to open Telemetry panel"),
+              () => {
+                if (!statusOpen && statusPanel) openPanelSmooth("zero-herdr");
+              },
+              glass
+            )
+              .h(19)
+              .px(codexSpeed.boosted ? 7 : 6)
+              .gap(5)
+              .rounded_full()
+              .when(Boolean(codexSpeed.boosted), (el) =>
+                el
+                  .bg(speedColor)
+                  .border(0.5)
+                  .border_color(withAlpha("#ffffff", "33"))
+                  .hover((s) => s.bg(withAlpha(speedColor, "dd")).text_color(t.accent_foreground ?? "#ffffff"))
+              )
+              .when(!codexSpeed.boosted, (el) =>
+                el
+                  .bg(withAlpha(t.canvas ?? t.background, "aa"))
+                  .border(0.5)
+                  .border_color(withAlpha(t.foreground, "16"))
+              )
+              .when(Boolean(codexSpeed.boosted), (el) =>
+                el.child(
+                  svg("mods/zero-ui/icons/bolt.svg")
+                    .size(10)
+                    .flex_none()
+                    .text_color(t.accent_foreground ?? "#ffffff")
+                )
+              )
+              .when(!codexSpeed.boosted, (el) =>
+                el.child(
+                  div()
+                    .size(5)
+                    .flex_none()
+                    .rounded_full()
+                    .bg(codexSpeed.id === "flex" ? speedColor : t.foreground)
+                )
+              )
+              .child(
+                div()
+                  .text_color(codexSpeed.boosted ? (t.accent_foreground ?? "#ffffff") : t.foreground)
+                  .font_medium()
+                  .child(codexSpeed.short)
+              )
+              .when(Boolean(codexSpeed.badge) && codexSpeed.badge !== codexSpeed.short, (el) =>
+                el.child(
+                  div()
+                    .font_family(MONO)
+                    .text_size(9.5)
+                    .text_color(codexSpeed.boosted ? withAlpha(t.accent_foreground ?? "#ffffff", "dd") : t.muted)
+                    .child(codexSpeed.badge)
+                )
+              )
+          )
+      )
       .child(div().flex_1().min_w(8))
       .child(
         pill(

@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import * as data from '../mods/zero-herdr/data.js';
 import { cardMaterial } from '../mods/zero-herdr/material.js';
 import { readKiroAccountUsage } from '../mods/zero-herdr/kiro-usage.js';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const codexStatus = require('../mods/zero-herdr/codex-status.cjs');
 const root = fileURLToPath(new URL('../', import.meta.url));
 function load(file, globals, tail) {
   const source = fs.readFileSync(root + file, 'utf8').replace(/^import .*;$/gm, '').replace(/^export default /gm, '').replace(/^export /gm, '');
@@ -20,21 +23,22 @@ function panel() {
   const agent = () => ({ ...current, space: 's', tab: 't', pane: current.address, program: { name: 'Codex' } });
   const children = [];
   const el = new Proxy({}, { get: (_, key) => key === 'when' ? (b, yes, no) => { if (b) yes(el); else if (no) no(el); return el; } : key === 'child' ? (...values) => { children.push(...values); return el; } : () => el });
+  const sharedMap = new Map();
   const context = load('mods/zero-herdr/main.js', {
     ...data, cardMaterial, readKiroAccountUsage, hc: async () => { throw Error('No terminal'); }, View: class {}, Date, console, div: () => el, svg: () => el, h_flex: () => el, v_flex: () => el,
     spaces: () => [space], agents: () => [agent()], panes: () => [{ pane: current.address, cwd: current.cwd }], focused: () => ({ pane: current.address }),
-    layout: () => ({ id: 'zero-herdr', hidden: false }), appHome: () => '/tmp', home: () => '/home',
+    layout: () => ({ id: 'zero-herdr', hidden: false }), appHome: () => '/tmp', home: () => '/home', settings: () => ({ zoom: 1 }),
     invalidateSwitch: () => {}, noteCodexData: () => { confirmations++; return true; }, switchState: () => null, closeOverlay: () => {},
-    shared: () => null, setShared: () => {}, PICKER_KEY: 'picker', SWITCH_KEY: 'switch',
+    shared: (k) => sharedMap.get(k) ?? null, setShared: (k, v) => sharedMap.set(k, v), PICKER_KEY: 'picker', SWITCH_KEY: 'switch', CODEX_SPEED_KEY: 'codex-speed',
     palette: () => ({}), programIcon: () => null, motionOn: () => false, glassOn: () => false, withAlpha: (c) => c, statusInfo: () => ({ key: 'idle', label: 'Idle' }),
     closePanelSmooth: () => {}, openPanelSmooth: () => {}, panelClosing: () => false, panelMotion: (node) => node, trackPanelReveal: () => true,
     gradientLayer: () => null, depthTokens: () => ({ cardBorder: '#ffffff16', cardTop: '#2f2d29', cardBottom: '#252320', cardSheen: '#ffffff1e', paneHeaderTop: '#333333', paneHeaderBottom: '#222222', paneTopSheen: '#ffffff1a', pillBg: '#222222', pillTop: '#333333', pillBottom: '#1a1a1a', pillBorder: '#ffffff1c', pillSheen: '#ffffff24', keycapBg: '#222222', keycapTop: '#333333', keycapBottom: '#1a1a1a', keycapBorder: '#ffffff18', keycapSheen: '#ffffff20', wellBorder: '#00000058', wellTop: '#131210', wellBottom: '#1a1917', wellLip: '#ffffff0e' }),
     T: { type: {}, space: {}, radius: {}, hit: {}, icon: {}, duration: {} }, UI: '', MONO: '',
-    exec: async () => { calls++; return { stdout: JSON.stringify({ model: 'test', effort: 'high', title: current.address }) }; },
+    exec: async () => { calls++; return { stdout: JSON.stringify({ model: 'test', effort: 'high', serviceTier: 'priority', models: [{ id: 'test', name: 'Test', efforts: ['high'], serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }] }], title: current.address }) }; },
   }, 'globalThis.Panel = ZeroHerdr;');
-  const view = Object.assign(new context.Panel(), { channels: {}, busy: {}, seq: {}, lastRender: Date.now() });
+  const view = Object.assign(new context.Panel(), { channels: {}, busy: {}, seq: {}, lastRender: Date.now(), tasks: [] });
   const cx = { notify() {}, spawn(fn) { return fn(cx); } };
-  return { view, context, cx, children, read: () => view.readCodex(space, agent(), { cwd: current.cwd }, cx), switchTo: v => { current = { ...current, ...v }; }, calls: () => calls, confirmations: () => confirmations };
+  return { view, context, cx, children, sharedMap, read: () => view.readCodex(space, agent(), { cwd: current.cwd }, cx), switchTo: v => { current = { ...current, ...v }; }, calls: () => calls, confirmations: () => confirmations };
 }
 test('same session is polled repeatedly and confirms unchanged fresh data', async () => {
   const p = panel(); await p.read(); await p.read();
@@ -166,6 +170,118 @@ test('draft refuses keys; fresh confirmation changes awaiting to success; duplic
   assert.equal(s.state.get('switch').state, 'success');
   const d = switcher(); d.context.hc = async ([cmd]) => ({ stdout: cmd === 'get' ? '{"status":{"app":"codex"}}' : '› my unsent draft' });
   await d.api.attemptSwitch(d.pick); assert.equal(d.writes(), 0); assert.equal(d.state.get('switch').state, 'error');
+});
+test('speed switcher sends /model --speed=<cliArg> and confirms on matching serviceTier', async () => {
+  const sent = [];
+  const s = switcher();
+  s.context.hc = async (args) => {
+    if (args[0] === 'get') return { stdout: '{"status":{"app":"codex"}}' };
+    if (args[0] === 'read') return { stdout: '› Ask Codex to do anything' };
+    sent.push(args.slice(2, -1).map(ch => ch === 'space' ? ' ' : ch).join(''));
+    return { code: 0 };
+  };
+  await s.api.attemptSwitch({ seq: 2, address: 'A', kind: 'speed', value: 'priority' });
+  assert.deepEqual(sent, ['/model --speed=fast']);
+  assert.equal(s.state.get('switch').state, 'awaiting');
+  assert.equal(s.api.noteCodexData({ serviceTier: 'default' }, 'A'), false);
+  assert.equal(s.api.noteCodexData({ serviceTier: 'priority' }, 'A'), true);
+  assert.equal(s.state.get('switch').state, 'success');
+
+  await s.api.attemptSwitch({ seq: 3, address: 'A', kind: 'speed', value: 'default' });
+  assert.deepEqual(sent, ['/model --speed=fast', '/model --speed=standard']);
+  assert.equal(s.api.noteCodexData({ serviceTier: 'default' }, 'A'), true);
+});
+test('Codex speed switch renders kinetic instrument and syncs shared status-bar indicator', async () => {
+  const p = panel();
+  await p.read();
+  p.view.render(p.cx);
+  assert.ok(p.children.includes('Fast'));
+  assert.ok(p.children.includes('2×'));
+  assert.deepEqual({ ...p.sharedMap.get('codex-speed') }, {
+    address: 'A',
+    id: 'priority',
+    label: 'Fast',
+    short: 'Fast',
+    badge: '2×',
+    boosted: true,
+    colorKey: 'accent',
+    hint: '2x speed, increased usage',
+  });
+  p.switchTo({ app: 'shell', address: 'B', cwd: '/b' });
+  p.view.model();
+  assert.equal(p.sharedMap.get('codex-speed'), null);
+});
+test('Codex pending session shows config/live defaults before first turn', async () => {
+  const p = panel();
+  p.context.exec = async () => ({
+    stdout: JSON.stringify({
+      pendingSession: true,
+      model: 'gpt-6.2-sol',
+      effort: 'medium',
+      serviceTier: 'default',
+      models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high'], serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }] }],
+    }),
+  });
+  let hcReads = 0;
+  p.context.hc = async () => { hcReads++; return { stdout: '• Model changed to gpt-6.2-sol high fast for this session only' }; };
+  await p.read();
+  // Immediately ready with config defaults (no waiting on terminal read)
+  assert.equal(p.view.model().codex.model, 'gpt-6.2-sol');
+  assert.equal(p.view.model().codex.effort, 'medium');
+  assert.equal(p.view.model().codex.serviceTier, 'default');
+  // Async terminal refinement updates live overrides once settled
+  await new Promise(setImmediate);
+  assert.equal(p.view.model().codex.effort, 'high');
+  assert.equal(p.view.model().codex.serviceTier, 'priority');
+  assert.equal(hcReads, 1);
+  // Subsequent poll reuses cached live override without bouncing back or re-spawning hc read
+  await p.read();
+  assert.equal(p.view.model().codex.serviceTier, 'priority');
+  assert.equal(hcReads, 1);
+  p.view.render(p.cx);
+  assert.ok(p.children.includes('Standard'));
+  assert.ok(p.children.includes('Fast'));
+  assert.ok(p.children.includes('2×'));
+});
+test('non-Codex agent switches do not churn shared CODEX_SPEED_KEY', () => {
+  const p = panel();
+  let speedWrites = 0;
+  const origSetShared = p.context.setShared;
+  p.context.setShared = (k, v) => {
+    if (k === 'codex-speed') speedWrites++;
+    return origSetShared(k, v);
+  };
+  p.switchTo({ app: 'kiro', address: 'K1', cwd: '/k' });
+  p.view.model();
+  p.switchTo({ app: 'agy', address: 'G1', cwd: '/g' });
+  p.view.model();
+  p.switchTo({ app: 'shell', address: 'S1', cwd: '/s' });
+  p.view.model();
+  assert.equal(speedWrites, 0);
+});
+test('chooseThread prefers clearly newer active thread when duplicate titles exist', () => {
+  const older = { id: 'old', name: 'Push changes', updated_at: 1000 };
+  const newer = { id: 'new', name: 'Push changes', updated_at: 2000 };
+  assert.equal(codexStatus.chooseThread([older, newer], 'Push changes | gd_skills').id, 'new');
+  const tied = { id: 'tie', name: 'Push changes', updated_at: 1990 };
+  assert.equal(codexStatus.chooseThread([newer, tied], 'Push changes | gd_skills'), null);
+});
+test('codex-status parseUsage tracks latest service_tier from thread_settings_applied', () => {
+  const log = [
+    JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol', effort: 'medium' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'thread_settings_applied', thread_settings: { model: 'gpt-6.2-sol', reasoning_effort: 'high', service_tier: 'priority' } } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { total_tokens: 40000 }, model_context_window: 200000 } } }),
+  ].join('\n');
+  const parsed = codexStatus.parseUsage(log);
+  assert.equal(parsed.model, 'gpt-6.2-sol');
+  assert.equal(parsed.effort, 'high');
+  assert.equal(parsed.serviceTier, 'priority');
+
+  const cleared = log + '\n' + JSON.stringify({
+    type: 'event_msg',
+    payload: { type: 'thread_settings_applied', thread_settings: { service_tier: null } },
+  });
+  assert.equal(codexStatus.parseUsage(cleared).serviceTier, 'default');
 });
 test('file list renders read failures and loading status', () => {
   const labels = [];

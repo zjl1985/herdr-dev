@@ -11,7 +11,7 @@
 // could still receive the keystrokes. Unknown states refuse conservatively.
 import { hc, notify, shared, setShared } from "herdr";
 import { PICK_KEY, SWITCH_KEY } from "./switch-shared.js";
-import { isValidModelOption, switchLanded } from "./data.js";
+import { isValidModelOption, speedCliArg, switchLanded } from "./data.js";
 
 export function switchState() {
   return shared(SWITCH_KEY) ?? null;
@@ -47,7 +47,7 @@ export async function attemptSwitch(pick, targetIsCurrent = () => true) {
   };
   try {
     const option = String(pick.value ?? "");
-    if (!["model", "effort"].includes(pick.kind) || !isValidModelOption(option)) throw new Error("Invalid model option");
+    if (!["model", "effort", "speed"].includes(pick.kind) || !isValidModelOption(option)) throw new Error("Invalid model option");
     // E02: the target must still be Codex, and the composer provably empty,
     // re-checked immediately before the keys go out.
     const terminal = JSON.parse((await hc(["get", pick.address])).stdout);
@@ -57,9 +57,13 @@ export async function attemptSwitch(pick, targetIsCurrent = () => true) {
     if (!stillSending()) return;
     const prompt = screen.split("\n").filter((line) => /^\s*›/.test(line)).pop()?.trim();
     if (prompt !== "› Ask Codex to do anything") {
-      throw new Error("请先收起 CLI 弹窗并处理输入框中的草稿，再选择模型或推理强度。");
+      throw new Error("请先收起 CLI 弹窗并处理输入框中的草稿，再选择模型、推理强度或速率模式。");
     }
-    const command = pick.kind === "model" ? "/model " + option : "/model --reasoning=" + option;
+    const command = pick.kind === "model"
+      ? "/model " + option
+      : pick.kind === "speed"
+        ? "/model --speed=" + speedCliArg(option)
+        : "/model --reasoning=" + option;
     // Keys go straight to the terminal address: no pane.focus, so the
     // keyboard never leaves the pane the person is in.
     const result = await hc(["keys", pick.address, ...Array.from(command, (ch) => (ch === " " ? "space" : ch)), "enter"]);

@@ -58,6 +58,15 @@ export function cardMaterial(p, { glass = false } = {}) {
   const keycapBottom = dark ? mix(keycap, '#000000', .08) : mix('#ffffff', '#cfc7b9', .14);
   const keycapRim = dark ? alpha('#ffffff', '1a') : alpha('#000000', '14');
   const keycapSheen = dark ? alpha('#ffffff', '22') : '#ffffff';
+  const switchTrackOff = dark ? mix(well, '#000000', .36) : mix(top, p.text, .12);
+  const switchTrackRim = dark ? alpha('#ffffff', '18') : alpha('#000000', '14');
+  const switchThumbOffTop = dark ? mix(top, p.text, .15) : '#ffffff';
+  const switchThumbOffBottom = dark ? mix(top, '#000000', .04) : mix('#ffffff', '#d8d2c7', .12);
+  const switchThumbOffRim = dark ? alpha('#ffffff', '28') : alpha('#000000', '10');
+  const switchThumbOffText = p.text;
+  const switchThumbOnBottom = dark ? mix('#ffffff', top, .12) : mix('#ffffff', '#cfc7b9', .1);
+  const flapBg = dark ? alpha('#000000', '2c') : alpha('#000000', '0a');
+  const flapCrease = dark ? alpha('#000000', '44') : alpha('#000000', '12');
   if (glass) {
     const frostFace = dark ? mix(top, p.text, .12) : mix(top, '#ffffff', .35);
     return {
@@ -78,6 +87,15 @@ export function cardMaterial(p, { glass = false } = {}) {
       keycapBottom: alpha(dark ? mix(top, p.text, .1) : '#f3efe7', dark ? '4c' : '74'),
       keycapRim: dark ? alpha('#000000', '52') : alpha('#000000', '16'),
       keycapSheen: dark ? alpha('#ffffff', '30') : alpha('#ffffff', 'dc'),
+      switchTrackOff: alpha(switchTrackOff, dark ? '88' : '58'),
+      switchTrackRim: dark ? alpha('#ffffff', '24') : alpha('#000000', '1a'),
+      switchThumbOffTop: alpha(switchThumbOffTop, dark ? '96' : 'fa'),
+      switchThumbOffBottom: alpha(switchThumbOffBottom, dark ? '7a' : 'ee'),
+      switchThumbOffRim,
+      switchThumbOffText,
+      switchThumbOnBottom,
+      flapBg,
+      flapCrease,
       idleText,
     };
   }
@@ -99,6 +117,15 @@ export function cardMaterial(p, { glass = false } = {}) {
     keycapBottom,
     keycapRim,
     keycapSheen,
+    switchTrackOff,
+    switchTrackRim,
+    switchThumbOffTop,
+    switchThumbOffBottom,
+    switchThumbOffRim,
+    switchThumbOffText,
+    switchThumbOnBottom,
+    flapBg,
+    flapCrease,
     idleText,
   };
 }
