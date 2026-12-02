@@ -723,9 +723,6 @@ export default class ZeroHerdr extends View {
       return div().id('context-ruler').relative().w_full().h(28).rounded(7).overflow_hidden()
         .bg(material.well).border(0.5).border_color(nearCapacity ? withAlpha(color, '66') : material.wellTopRim)
         .when(Boolean(wellFill), el => el.child(wellFill))
-        // Subtle 80%-100% capacity zone
-        .child(div().absolute().top(1).bottom(1).right(1).w('20%').rounded(6)
-          .bg(withAlpha(p.blocked, nearCapacity ? '18' : '0a')))
         // Inset rounded liquid wash matching inner radius (no corner bleed)
         .when(fillW > 0, el => el.child(div().absolute().top(1).bottom(1).left(1).w(fillW + '%').rounded(6)
           .bg(withAlpha(color, nearCapacity ? '2c' : '1a'))))
@@ -976,7 +973,8 @@ export default class ZeroHerdr extends View {
     const contextNearCapacity = hasContext && contextPercent >= 80;
     const contextColor = contextNearCapacity ? p.blocked : p.accent;
     const tokenCount = value => Math.round(Number(value)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const contextDetail = hasContext ? 'Conversation context · ' + contextPercent + '% used'
+    const contextPercentLabel = hasContext ? Number(contextPercent.toFixed(1)) : null;
+    const contextDetail = hasContext ? 'Conversation context · ' + contextPercentLabel + '% used'
       + (Number.isFinite(m.context.used) && Number.isFinite(m.context.total) && m.context.total > 0
         ? '\n' + tokenCount(m.context.used) + ' / ' + tokenCount(m.context.total) + ' tokens' : '') : '';
     const hasQuota = m.fiveHour != null || m.weekly != null;
