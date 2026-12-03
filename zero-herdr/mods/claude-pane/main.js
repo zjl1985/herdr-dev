@@ -4,6 +4,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { T, UI, MONO } from "./zero-tokens.js";
 import { depthTokens, glassBg, glassOn, gradientLayer, motionOn, programIcon, withAlpha } from "./zero-kit.js";
+import { DotLoaderView, StatusCapsuleView } from "./dot-loader.js";
 import { panes, props, run, theme, home } from "herdr";
 
 function icon(p, size, color) {
@@ -41,19 +42,56 @@ function button(t, id, name, tip, command, args, danger = false) {
 }
 
 export default class ClaudePane extends View {
+  init(_props, cx) {
+    this.loaderState = { active: false, status: "idle", visible: false, program: null, sig: null };
+    this.blockedState = { status: "blocked", label: "Needs input", sub: "", visible: false, compact: true, sig: null };
+    this.dotLoader = typeof cx?.new === "function"
+      ? cx.new(DotLoaderView, { state: this.loaderState, size: 16, interactive: false })
+      : null;
+    this.blockedCapsule = typeof cx?.new === "function"
+      ? cx.new(StatusCapsuleView, { state: this.blockedState })
+      : null;
+  }
+
+  async close() {
+    if (this.dotLoader) try { this.dotLoader.release(); } catch {}
+    if (this.blockedCapsule) try { this.blockedCapsule.release(); } catch {}
+    this.dotLoader = null;
+    this.blockedCapsule = null;
+  }
+
   render() {
     const t = theme();
     const glass = glassOn();
     const d = depthTokens(t, { glass });
     const all = panes();
     const p = all.find((x) => x.pane === props()?.pane);
-    if (!p) return div();
+    if (!p) {
+      if (this.loaderState) { this.loaderState.active = false; this.loaderState.visible = false; }
+      if (this.blockedState) { this.blockedState.visible = false; }
+      return div();
+    }
     const pane = p.pane;
     const siblings = all.filter((x) => x.tab === p.tab).length;
     const name =
       ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = programIcon(p.program, 14, t.dim);
     const st = p.status;
+    const motionEnabled = motionOn();
+    const progKey = p.program?.key ?? p.app ?? null;
+    if (this.loaderState) {
+      const working = st === "working";
+      this.loaderState.active = working;
+      this.loaderState.status = st ?? "idle";
+      this.loaderState.visible = working;
+      this.loaderState.program = progKey;
+      this.loaderState.sig = `${working}:${progKey ?? ""}:${motionEnabled}`;
+    }
+    if (this.blockedState) {
+      const blocked = st === "blocked";
+      this.blockedState.visible = blocked;
+      this.blockedState.sig = `${blocked}:${motionEnabled}`;
+    }
 
     const sheen = gradientLayer(d.paneHeaderTop, d.paneHeaderBottom);
     return h_flex()
@@ -78,11 +116,11 @@ export default class ClaudePane extends View {
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).font_family(MONO).text_size(10.5).tooltip(p.cwd ?? "").child(folder(p.cwd)))
       .when(st === "working", (el) =>
-        el.child(svg("mods/zero-ui/icons/spinner.svg").size(12).flex_none().text_color(t.working).when(motionOn(), el => el.spin(900)))
+        el.child(this.dotLoader ?? svg("mods/zero-ui/icons/spinner.svg").size(12).flex_none().text_color(t.working).when(motionEnabled, s => s.spin(900)))
       )
       .when(st === "blocked", (el) =>
         el.child(
-          div().flex_none().px(7).h(18).flex().items_center().rounded_full()
+          this.blockedCapsule ?? div().flex_none().px(7).h(18).flex().items_center().rounded_full()
             .bg(t.blocked + "1f").text_size(10.5).font_medium().text_color(t.blocked).child("Needs input")
         )
       )

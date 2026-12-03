@@ -25,7 +25,7 @@ function panel() {
   const el = new Proxy({}, { get: (_, key) => key === 'when' ? (b, yes, no) => { if (b) yes(el); else if (no) no(el); return el; } : key === 'child' ? (...values) => { children.push(...values); return el; } : () => el });
   const sharedMap = new Map();
   const context = load('mods/zero-herdr/main.js', {
-    ...data, cardMaterial, readKiroAccountUsage, hc: async () => { throw Error('No terminal'); }, View: class {}, Date, console, div: () => el, svg: () => el, h_flex: () => el, v_flex: () => el,
+    ...data, cardMaterial, readKiroAccountUsage, DotLoaderView: class {}, StatusCapsuleView: class {}, hc: async () => { throw Error('No terminal'); }, View: class {}, PathBuilder: {}, Date, console, div: () => el, svg: () => el, image: () => el, h_flex: () => el, v_flex: () => el,
     spaces: () => [space], agents: () => [agent()], panes: () => [{ pane: current.address, cwd: current.cwd }], focused: () => ({ pane: current.address }),
     layout: () => ({ id: 'zero-herdr', hidden: false }), appHome: () => '/tmp', home: () => '/home', settings: () => ({ zoom: 1 }),
     invalidateSwitch: () => {}, noteCodexData: () => { confirmations++; return true; }, switchState: () => null, closeOverlay: () => {},
@@ -290,4 +290,36 @@ test('file list renders read failures and loading status', () => {
   const view = Object.assign(new ctx.Files(), { entries: new Map(), marks: {}, folders: new Set(), context: { key: ctx.keyForTest() }, root: '/repo', error: 'Permission denied' });
   view.render({}); assert.ok(labels.includes('Permission denied'));
   labels.length = 0; view.error = null; view.loading = true; view.render({}); assert.ok(labels.includes('Loading files…'));
+});
+test('3D dot loader and MetalForge LED capsule project valid frames for all presets', () => {
+  const ctx = load('mods/zero-ui/dot-loader.js', {
+    View: class {}, div: () => ({}), h_flex: () => ({}), palette: () => ({}),
+    gradientLayer: () => null, motionOn: () => true, withAlpha: (c) => c, Date, Math,
+  }, 'globalThis.api = { DOT_LOADER_PRESETS, CAPSULE_PATTERNS, presetIdForProgram, projectDots, evaluateLedMatrix, waveLetterColors };');
+  assert.equal(ctx.api.DOT_LOADER_PRESETS.length, 10);
+  assert.equal(ctx.api.presetIdForProgram('codex'), 'compiling');
+  assert.equal(ctx.api.presetIdForProgram('antigravity'), 'loading');
+  assert.equal(ctx.api.presetIdForProgram('kiro'), 'analyzing');
+  for (const preset of ctx.api.DOT_LOADER_PRESETS) {
+    for (const size of [15, 28]) {
+      const dots = ctx.api.projectDots(preset, 0.35, size);
+      assert.ok(dots.length >= 16, `${preset.id}@${size}`);
+      for (let i = 1; i < dots.length; i++) assert.ok(dots[i].z >= dots[i - 1].z, preset.id);
+      for (const d of dots) {
+        assert.ok(Number.isFinite(d.x) && Number.isFinite(d.y));
+        assert.ok(d.size >= 1.15 && d.size <= 3.1);
+        assert.ok(d.opacity >= 0.16 && d.opacity <= 1);
+      }
+    }
+  }
+  for (const pat of ctx.api.CAPSULE_PATTERNS) {
+    for (const status of ['working', 'blocked', 'done', 'idle']) {
+      const cells = ctx.api.evaluateLedMatrix(pat, status, 0.4);
+      assert.equal(cells.length, 25);
+      for (const c of cells) assert.ok(c.level >= 0 && c.level <= 1);
+    }
+  }
+  const letters = ctx.api.waveLetterColors('Working', 0.35, true, '#888', '#cc785c', '#fff');
+  assert.equal(letters.length, 7);
+  assert.ok(letters.some((l) => l.color === '#fff' || l.color === '#cc785c'));
 });

@@ -10,6 +10,7 @@ import { attemptSwitch, invalidateSwitch, noteCodexData, switchState } from "./s
 import { PICK_KEY, SWITCH_KEY, PICKER_KEY, CODEX_SPEED_KEY } from "./switch-shared.js";
 import { cardMaterial } from "./material.js";
 import { readKiroAccountUsage } from "./kiro-usage.js";
+import { DotLoaderView } from "./dot-loader.js";
 
 // C10: a hidden panel stops reading — render() stamps lastRender, and every
 // timer skips work once the panel has not rendered for this long.
@@ -87,10 +88,21 @@ export default class ZeroHerdr extends View {
     this.switchRefresh = null;
     this.sharedSpeedJson = null;
     this.speedTrackWidth = 274;
+    this.contextRulerWidth = 274;
     this.codexLiveOverride = null;
     this.codexLiveChecked = null;
     this.copied = null;
     this.copyTimer = null;
+    this.loaderState = { active: false, status: "idle", visible: true, program: null, sig: null };
+    this.dotLoader = typeof cx?.new === "function"
+      ? cx.new(DotLoaderView, { state: this.loaderState, size: 28, interactive: true })
+      : null;
+    this.agentLoaderPool = typeof cx?.new === "function"
+      ? Array.from({ length: 4 }, () => {
+          const state = { active: false, status: "idle", visible: true, program: null, sig: null };
+          return { state, entity: cx.new(DotLoaderView, { state, size: 15, interactive: false }) };
+        })
+      : [];
     // C09: Kimi quota cache keeps its account identity and read time.
     this.limits = null;
     try {
@@ -252,6 +264,12 @@ export default class ZeroHerdr extends View {
     this.switchRefresh = null;
     this.switchWatchdog = null;
     this.copyTimer = null;
+    if (this.dotLoader) try { this.dotLoader.release(); } catch {}
+    for (const slot of this.agentLoaderPool ?? []) {
+      if (slot?.entity) try { slot.entity.release(); } catch {}
+    }
+    this.dotLoader = null;
+    this.agentLoaderPool = [];
     this.tasks = [];
   }
 
@@ -718,15 +736,28 @@ export default class ZeroHerdr extends View {
     };
     const contextRuler = (value, color, nearCapacity = false) => {
       const n = percent(value) ?? 0;
-      const fillW = n > 0 ? Math.max(3, Math.min(99, n)) : 0;
+      const rulerW = this.contextRulerWidth || 274;
+      const fillPx = n > 0 ? Math.max(8, Math.round((rulerW - 2) * n / 100)) : 0;
+      const innerTrackW = Math.max(40, rulerW - 16);
+      const needleLeft = Math.max(0, Math.min(innerTrackW - 4, Math.round(innerTrackW * n / 100) - (n === 0 ? 0 : 2)));
       const wellFill = grad(material.wellTop, material.wellBottom);
+      const animate = motionOn();
       return div().id('context-ruler').relative().w_full().h(28).rounded(7).overflow_hidden()
         .bg(material.well).border(0.5).border_color(nearCapacity ? withAlpha(color, '66') : material.wellTopRim)
+        .on_size_change((size, cx) => {
+          const zoom = (typeof settings === 'function' ? settings()?.zoom : 1) || 1;
+          const logical = Math.round((size?.width ?? 0) / zoom);
+          if (logical > 80 && Math.abs(logical - (this.contextRulerWidth || 0)) >= 2) {
+            this.contextRulerWidth = logical;
+            cx.notify();
+          }
+        })
         .when(Boolean(wellFill), el => el.child(wellFill))
-        // Inset rounded liquid wash matching inner radius (no corner bleed)
-        .when(fillW > 0, el => el.child(div().absolute().top(1).bottom(1).left(1).w(fillW + '%').rounded(6)
-          .bg(withAlpha(color, nearCapacity ? '2c' : '1a'))))
-        // Ticks + precision needle with micro cap
+        // Clean inset rounded liquid wash gliding on native GPU spring
+        .child(div().id('context-ruler-fill').absolute().top(1).bottom(1).left(1).w(fillPx).rounded(6)
+          .when(animate, el => el.spring('width', { response: 300, damping: 0.78 }))
+          .bg(withAlpha(color, nearCapacity ? '2c' : '1a')))
+        // Ticks + precision needle gliding on native GPU spring
         .child(div().relative().w_full().h_full().px(8)
           .child(div().relative().w_full().h_full()
             .children(Array.from({ length: 21 }, (_, i) => {
@@ -743,10 +774,11 @@ export default class ZeroHerdr extends View {
                 .ml(i === 20 ? -1 : 0).bottom(7).w(1).h(major ? 10 : i % 2 === 0 ? 7 : 4)
                 .rounded_full().bg(tickBg);
             }))
-            .child(div().id('context-needle').absolute().left(n + '%')
-              .ml(n === 100 ? -2 : n === 0 ? 0 : -2).top(3).w(4).h(20)
+            .child(div().id('context-needle').absolute().left(needleLeft)
+              .top(3).w(4).h(20)
+              .when(animate, el => el.spring('left', { response: 300, damping: 0.78 }))
               .flex().flex_col().items_center()
-              .when(nearCapacity && motionOn(), el => el.loop('opacity', { from: 0.5, to: 1, period: 1400 }))
+              .when(nearCapacity && animate, el => el.loop('opacity', { from: 0.5, to: 1, period: 1400 }))
               .child(div().size(4).flex_none().rounded_full().bg(color))
               .child(div().w(1.5).flex_1().rounded_full().bg(color)))));
     };
@@ -903,6 +935,16 @@ export default class ZeroHerdr extends View {
     };
     const isResting = !lead || lead.status === 'idle' || lead.status === 'unknown';
     const bannerColor = isResting ? (material.idleText ?? stateColor) : stateColor;
+    const panelVisible = this.visible();
+    const leadProgram = programKey(lead);
+    const nextStatus = lead?.status ?? 'idle';
+    if (this.loaderState) {
+      this.loaderState.active = working;
+      this.loaderState.status = nextStatus;
+      this.loaderState.visible = panelVisible;
+      this.loaderState.program = leadProgram;
+      this.loaderState.sig = `${working}:${nextStatus}:${panelVisible}:${motionEnabled}:${leadProgram ?? ''}`;
+    }
     const session = card('session-card')
       .child(h_flex().w_full().items_center().gap(7)
         .child(programIcon(lead?.program, 16, p.muted) ?? dot(stateColor, 6))
@@ -912,12 +954,14 @@ export default class ZeroHerdr extends View {
           .when(!motionEnabled, el => el.bg(p.selected).border(.5).border_color(withAlpha(p.blocked, '66')))
           .tooltip(motionEnabled ? 'Motion on · Click to pause animations' : 'Motion paused · Click to resume animations')
           .on_click((_e, cx) => {
-            localStorage.setItem('zero.reducedMotion', motionOn() ? '1' : '0'); cx.notify();
+            localStorage.setItem('zero.reducedMotion', motionOn() ? '1' : '0');
+            if (this.dotLoader) cx.notify(this.dotLoader);
+            cx.notify();
           })
           .child(icon('motion', 14, motionEnabled ? p.muted : p.dim))
           .when(!motionEnabled, el => el.child(div().absolute().top(3).right(3).size(4.5).rounded_full().bg(p.blocked))))
         .child(action('status-close', 'panel-right', 'Hide status panel', (_e, cx) => closePanelSmooth('zero-herdr', cx))))
-      .child(h_flex().id('session-signal-banner').relative().overflow_hidden().w_full().h(34).px(10).rounded(8)
+      .child(h_flex().id('session-signal-banner').relative().overflow_hidden().w_full().h(38).px(8).rounded(8)
         .border(0.5).border_color(
           working || lead?.status === 'blocked' ? withAlpha(stateColor, '48')
             : speedInfo?.boosted ? withAlpha(speedTone, '44')
@@ -925,8 +969,9 @@ export default class ZeroHerdr extends View {
         )
         .bg(material.well).items_center().gap(7)
         .when(Boolean(grad(material.wellTop, material.wellBottom)), el => el.child(grad(material.wellTop, material.wellBottom)))
-        .child(txt(lead ? info.label : 'No agent', 11, bannerColor).font_weight(500))
-        .when(Boolean(elapsed), el => el.child(mono(elapsed, 10)))
+        .when(Boolean(this.dotLoader), el => el.child(this.dotLoader))
+        .child(txt(lead ? info.label : 'No agent', 11.5, bannerColor).font_weight(500))
+        .when(Boolean(elapsed), el => el.child(mono(elapsed, 10, p.muted)))
         .when(Boolean(speedInfo?.boosted), el => el.child(
           h_flex().id('session-speed-badge').h(18).px(5.5).gap(3.5).rounded(5).flex_none().items_center()
             .bg(withAlpha(speedTone, '1c'))
@@ -1006,12 +1051,8 @@ export default class ZeroHerdr extends View {
       const remaining = reset ? formatResetCountdown(resetAt) : null;
       const activeState = pace.state !== 'healthy';
       const tone = pace.state === 'critical' ? p.blocked : pace.state === 'resetting' ? p.done : p.accent;
-      const shimmerPeriod = pace.state === 'critical' ? 1300 : pace.state === 'resetting' ? 1800 : pace.state === 'fast' ? 2200 : 4200;
       const fillPercent = Math.max(4, Math.min(99, pace.elapsed));
       const fillAlpha = pace.state === 'critical' ? '34' : pace.state === 'resetting' ? '26' : pace.state === 'fast' ? '28' : '1c';
-      const shimmerOuter = pace.state === 'critical' ? '16' : activeState ? '10' : '08';
-      const shimmerCore = pace.state === 'critical' ? '36' : activeState ? '24' : '14';
-      const shimmerColor = pace.state === 'critical' ? p.text : tone;
       const wellFill = grad(material.wellTop, material.wellBottom);
       const badgeFill = grad(material.keycapTop, material.keycapBottom);
       const resetCapsule = reset ? div().id(id + '-reset-rail').relative().min_w(0).flex_1().h(24).rounded(7)
@@ -1019,15 +1060,9 @@ export default class ZeroHerdr extends View {
         .border(0.5).border_color(pace.state === 'critical' ? withAlpha(tone, '88') : activeState ? withAlpha(tone, '55') : material.wellTopRim)
         .tooltip(formatResetTooltip(resetAt, TZ_LABEL, Date.now(), pace.label))
         .when(Boolean(wellFill), el => el.child(wellFill))
-        // Inset rounded liquid fill (matches inner radius so corners never bleed out)
+        // Clean inset rounded liquid fill (no blocky shimmer stripes or cutting lines)
         .child(div().absolute().top(1).bottom(1).left(1).w(fillPercent + '%').min_w(8).rounded(6)
           .bg(withAlpha(tone, fillAlpha)))
-        // Feathered shimmer beam gliding across the capsule
-        .when(motionOn(), el => el.child(h_flex().id(id + '-shimmer').absolute().top(1).bottom(1).left(-40)
-          .loop('left', { from: -40, to: 185, period: shimmerPeriod, easing: 'ease-in-out' })
-          .child(div().h_full().w(12).bg(withAlpha(shimmerColor, shimmerOuter)))
-          .child(div().h_full().w(16).bg(withAlpha(shimmerColor, shimmerCore)))
-          .child(div().h_full().w(12).bg(withAlpha(shimmerColor, shimmerOuter)))))
         // Clean single-row readout: reset time left, remaining countdown right
         .child(h_flex().relative().w_full().h_full().px(8).items_center().gap(4)
           .when(Boolean(resetDate), el => el.child(txt(resetDate, 9.5, activeState ? p.muted : p.dim).line_height(1)))
@@ -1113,6 +1148,13 @@ export default class ZeroHerdr extends View {
         .when(Boolean(git.behind), row => row.child(syncPill('git-behind', '↓ ' + git.behind + ' behind', p.muted)))))
       .when(m.git.state === 'error', el => el.child(txt(m.git.message, 10.5, p.blocked)));
     const tabsById = new Map((space?.tabs ?? []).map((t) => [t.id, t]));
+    const agentPool = this.agentLoaderPool ?? [];
+    for (const slot of agentPool) {
+      slot.state.active = false;
+      slot.state.visible = false;
+      slot.state.sig = `idle:${panelVisible}:${motionEnabled}`;
+    }
+    let agentPoolIdx = 0;
     const agentCard = card('agents-card').child(heading('Agents', mono(list.length, 10.5)))
       .child(v_flex().w_full().gap(4).max_h(168).overflow_y_scrollbar().children(list.map(agent => {
         const st = statusInfo(agent.status);
@@ -1120,8 +1162,19 @@ export default class ZeroHerdr extends View {
         const isBlocked = agent.status === 'blocked';
         const isWorking = agent.status === 'working';
         const progName = agent.program?.name ?? 'Agent';
+        const progKey = programKey(agent);
         const sub = taskTitle(agent, tabsById.get(agent.tab), space);
         const showSub = Boolean(sub) && sub.toLowerCase() !== progName.toLowerCase() && sub.toLowerCase() !== (space?.name ?? '').toLowerCase();
+        let miniOrb = null;
+        if (isWorking && agentPoolIdx < agentPool.length) {
+          const slot = agentPool[agentPoolIdx++];
+          slot.state.active = true;
+          slot.state.status = 'working';
+          slot.state.visible = panelVisible;
+          slot.state.program = progKey;
+          slot.state.sig = `working:${progKey ?? ''}:${panelVisible}:${motionEnabled}`;
+          miniOrb = slot.entity;
+        }
         return h_flex().id('status-agent-' + agent.address).relative().overflow_hidden().w_full().min_h(showSub ? 38 : 30).px(8).py(4).gap(7).rounded(8).items_center()
           .when(agent.focused, el => el.bg(material.keycap).border(0.5).border_color(material.keycapRim).when(!glass, s => s.shadow_xs()).when(Boolean(grad(material.keycapTop, material.keycapBottom)), s => s.child(grad(material.keycapTop, material.keycapBottom))))
           .when(!agent.focused && isBlocked, el => el.bg(withAlpha(p.blocked, '14')).border(.5).border_color(withAlpha(p.blocked, '44')))
@@ -1134,7 +1187,7 @@ export default class ZeroHerdr extends View {
             .child(txt(progName, 11.5, agent.focused ? p.text : p.muted).font_weight(agent.focused ? 500 : 400).line_height(1.1).truncate())
             .when(showSub, col => col.child(txt(sub, 10, p.dim).line_height(1.1).truncate())))
           .child(h_flex().flex_none().items_center().gap(4)
-            .child(dot(stColor, 4.5, isWorking))
+            .child(miniOrb ?? dot(stColor, 4.5, isWorking))
             .child(txt(st.label, 10, isBlocked || isWorking || agent.status === 'done' ? stColor : p.muted)));
       })));
     const settled = trackPanelReveal(this, 'zero-herdr', this.visible(), cx);

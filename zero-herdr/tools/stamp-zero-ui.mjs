@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ui = join(root, "mods", "zero-ui");
-const FILES = ["zero-tokens.js", "zero-theme.js", "zero-kit.js", "switch-shared.js"];
+const FILES = ["zero-tokens.js", "zero-theme.js", "zero-kit.js", "switch-shared.js", "dot-loader.js"];
 const FONTS = ["Allo-Regular.otf", "Allo-Medium.otf", "Allo-SemiBold.otf", "GeistMono-Regular.ttf", "GeistMono-Medium.ttf", "OFL-Allo.txt", "OFL.txt"];
 // Every mod that imports the stamped files. Keep in sync with install.sh.
 const CONSUMERS = [

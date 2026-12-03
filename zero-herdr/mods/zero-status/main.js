@@ -3,7 +3,8 @@ import { h_flex } from "gpui-base";
 import { spaces, agents, panes, focused, layout, home, theme, run, window as appWindow, keys, shared } from "herdr";
 
 import { UI, MONO } from "./zero-tokens.js";
-import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, openPanelSmooth, setGlassMode, syncGlassLayout, withAlpha } from "./zero-kit.js";
+import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, motionOn, openPanelSmooth, setGlassMode, syncGlassLayout, withAlpha } from "./zero-kit.js";
+import { StatusCapsuleView } from "./dot-loader.js";
 import { CODEX_SPEED_KEY } from "./switch-shared.js";
 
 function findNode(node, id) {
@@ -58,8 +59,26 @@ function pill(id, t, tip, onClick, glass = false) {
 }
 
 export default class ZeroStatus extends View {
-  init() {
+  init(_props, cx) {
     this._syncedGlassBg = null;
+    this.capsuleState = {
+      status: "idle",
+      label: "0 agents",
+      sub: "",
+      visible: true,
+      compact: true,
+      tooltip: "No active agents",
+      onClick: null,
+      sig: null,
+    };
+    this.agentCapsule = typeof cx?.new === "function"
+      ? cx.new(StatusCapsuleView, { state: this.capsuleState })
+      : null;
+  }
+
+  async close() {
+    if (this.agentCapsule) try { this.agentCapsule.release(); } catch {}
+    this.agentCapsule = null;
   }
 
   toggleSidePanel(tabId, cx) {
@@ -160,70 +179,42 @@ export default class ZeroStatus extends View {
               ? t.dim
               : t.border;
 
-    const agentPill = pill(
-      "zero-status-agents",
-      t,
-      blockedAgents.length > 0
-        ? "All spaces · jump to the agent waiting for input"
-        : workingAgents.length > 0
-          ? "All spaces · cycle working agents"
-          : total > 0
-            ? "All spaces · cycle agents"
-            : "No active agents",
-      () => {
-        const target = blockedAgents[0] ?? doneAgents[0];
-        if (target) run("agent.focus", { terminal: target.address });
-        else if (total > 0) run("agent.next");
-      }
-    ).child(
-      div()
-        .id("zero-status-agent-dot")
-        .size(5)
-        .flex_none()
-        .rounded_full()
-        .bg(dotColor)
-        .when(urgentStatus === "working", (el) =>
-          el.loop("opacity", { from: 0.48, to: 1, period: 1400 })
-        )
-    );
-
-    if (blockedAgents.length > 0) {
-      agentPill
-        .child(
-          div()
-            .text_color(dotColor)
-            .font_medium()
-            .child(`${blockedAgents.length} needs input`)
-        )
-        .when(total > blockedAgents.length, (el) =>
-          el.child(div().text_color(t.dim).child(`· ${total}`))
-        );
-    } else if (workingAgents.length > 0) {
-      agentPill
-        .child(
-          div()
-            .text_color(dotColor)
-            .font_medium()
-            .child(`${workingAgents.length} working`)
-        )
-        .when(total > workingAgents.length, (el) =>
-          el.child(div().text_color(t.dim).child(`· ${total} agents`))
-        );
-    } else if (doneAgents.length > 0) {
-      agentPill
-        .child(div().text_color(dotColor).font_medium().child(`${doneAgents.length} finished`))
-        .when(total > doneAgents.length, (el) =>
-          el.child(div().text_color(t.dim).child(`· ${total} agents`))
-        );
-    } else {
-      agentPill
-        .child(
-          div()
-            .text_color(total > 0 ? t.muted : t.dim)
-            .child(`${total} ${total === 1 ? "agent" : "agents"}`)
-        )
-        .when(total > 0, (el) => el.child(div().text_color(t.dim).child("· idle")));
+    const capsuleLabel =
+      blockedAgents.length > 0 ? `${blockedAgents.length} needs input`
+      : workingAgents.length > 0 ? `${workingAgents.length} working`
+      : doneAgents.length > 0 ? `${doneAgents.length} finished`
+      : `${total} ${total === 1 ? "agent" : "agents"}`;
+    const capsuleSub =
+      blockedAgents.length > 0 && total > blockedAgents.length ? `· ${total}`
+      : workingAgents.length > 0 && total > workingAgents.length ? `· ${total} agents`
+      : doneAgents.length > 0 && total > doneAgents.length ? `· ${total} agents`
+      : total > 0 && urgentStatus === "idle" ? "· idle"
+      : "";
+    const capsuleTip =
+      blockedAgents.length > 0 ? "All spaces · jump to the agent waiting for input"
+      : workingAgents.length > 0 ? "All spaces · cycle working agents"
+      : total > 0 ? "All spaces · cycle agents"
+      : "No active agents";
+    const jumpAgent = () => {
+      const target = blockedAgents[0] ?? doneAgents[0];
+      if (target) run("agent.focus", { terminal: target.address });
+      else if (total > 0) run("agent.next");
+    };
+    if (this.capsuleState) {
+      this.capsuleState.status = urgentStatus;
+      this.capsuleState.label = capsuleLabel;
+      this.capsuleState.sub = capsuleSub;
+      this.capsuleState.tooltip = capsuleTip;
+      this.capsuleState.onClick = jumpAgent;
+      this.capsuleState.visible = true;
+      this.capsuleState.compact = true;
+      this.capsuleState.sig = `${urgentStatus}:${capsuleLabel}:${capsuleSub}:${motionOn()}`;
     }
+
+    const agentPill = this.agentCapsule ?? pill("zero-status-agents", t, capsuleTip, jumpAgent)
+      .child(div().id("zero-status-agent-dot").size(5).flex_none().rounded_full().bg(dotColor))
+      .child(div().text_color(dotColor).font_medium().child(capsuleLabel))
+      .when(Boolean(capsuleSub), (el) => el.child(div().text_color(t.dim).child(capsuleSub)));
 
     return h_flex()
       .id("zero-status-bar")
