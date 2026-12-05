@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
 import { UI } from "./zero-tokens.js";
-import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, motionOn, openPanelSmooth, programIcon, withAlpha } from "./zero-kit.js";
+import { closePanelSmooth, depthTokens, glassOn, motionOn, openPanelSmooth, programIcon, withAlpha } from "./zero-kit.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -96,8 +96,10 @@ export default class ZeroTabs extends View {
     const barBg = d.deskBg;
     const mutedFg = glass ? withAlpha(t.foreground, "cc") : t.muted;
     const dimFg = glass ? withAlpha(t.foreground, "aa") : t.dim;
+    const animate = motionOn();
 
-    const button = (id, content, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded_full().text_color(mutedFg)
+    const button = (id, content, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(7)
+      .text_color(mutedFg).cursor_pointer()
       .hover(s => s.bg(hoverBg).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(content);
 
@@ -105,13 +107,10 @@ export default class ZeroTabs extends View {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead);
-      const pillFill = c.active ? gradientLayer(d.pillTop, d.pillBottom) : null;
-      return h_flex().id(`tab-${c.id}`).relative().overflow_hidden().h(26).px(12).gap(7).rounded_full().items_center().flex_none().text_size(12.2)
+      const showSep = i > 0 && !c.active && !shown[i - 1]?.active;
+      const tabNode = h_flex().id(`tab-${c.id}`).relative().overflow_hidden().h(24).px(10).gap(6).rounded(7).items_center().flex_none().text_size(12).cursor_pointer()
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
-        .border(c.active ? 1 : 0.5).border_color(c.active ? d.pillBorder : "#00000000")
         .bg(c.active ? activeTabBg : idleBg).text_color(c.active ? t.foreground : mutedFg)
-        .when(c.active && !glass, el => el.shadow_sm())
-        .when(Boolean(pillFill), el => el.child(pillFill))
         .when(!c.active, el => el.hover(s => s.bg(hoverBg).text_color(t.foreground)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -120,59 +119,87 @@ export default class ZeroTabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(programIcon(program, 13.5, c.active ? t.foreground : mutedFg)))
+        .when(Boolean(program?.icon), el => el.child(programIcon(program, 13, c.active ? t.foreground : mutedFg)))
         .child(div().max_w(170).truncate().when(c.active, el => el.font_medium()).child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/zero-ui/icons/spinner.svg").size(12).flex_none().text_color(t.working).when(motionOn(), s => s.spin(900))))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).size(16).rounded_full().flex().items_center().justify_center().text_color(dimFg).hover(s => s.bg(hoverBg).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/zero-ui/icons/close.svg").size(11))));
+        .when(c.status === "working", el => el.child(svg("mods/zero-ui/icons/spinner.svg").size(11.5).flex_none().text_color(t.working).when(animate, s => s.spin(900))))
+        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(5.5).rounded_full().bg(t[c.status])))
+        .when(c.active, el => el.child(div().id(`close-${c.id}`).size(15).rounded(5).flex().items_center().justify_center().text_color(dimFg).hover(s => s.bg(hoverBg).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/zero-ui/icons/close.svg").size(10.5))))
+        .when(c.active, el => el.child(
+          div().absolute().bottom(0).left(0).right(0).h(1.5).flex().justify_center()
+            .child(div().w(14).h(1.5).rounded_full().bg(t.accent))
+        ));
+      if (!showSep) return tabNode;
+      return h_flex().id(`tab-slot-${c.id}`).h_full().items_center().flex_none()
+        .child(div().w(1).h(10).mx(1).flex_none().bg(d.divider))
+        .child(tabNode);
     };
 
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
-      ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
+      ? Math.max(10, (root.traffic_lights[0] + 66) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
     this.syncPanel(space, panel, body, enabled);
 
-    const panelButton = (id, text, iconPath) => {
+    const panelItems = [
+      enabled.includes("files") ? { id: "files", text: "Files", icon: "mods/zero-ui/icons/file.svg" } : null,
+      enabled.includes("changes") ? { id: "changes", text: "Changes", icon: "mods/zero-ui/icons/branch.svg" } : null,
+    ].filter(Boolean);
+    const activePanelIdx = panel && !panel.hidden ? panelItems.findIndex(p => p.id === body?.active) : -1;
+    if (activePanelIdx >= 0) this.lastPanelIdx = activePanelIdx;
+    const thumbIdx = activePanelIdx >= 0 ? activePanelIdx : (this.lastPanelIdx ?? 0);
+    const SEG_W = 78;
+    const SEG_GAP = 2;
+
+    const panelSegment = ({ id, text, icon: iconPath }) => {
       const on = panel && !panel.hidden && body?.active === id;
-      const btnFill = on ? gradientLayer(d.pillTop, d.pillBottom) : null;
-      return h_flex().id(`panel-${id}`).relative().overflow_hidden().h(24).px(10).gap(5).flex_none().items_center().rounded_full()
-        .text_size(11.8).border(on ? 1 : 0.5).border_color(on ? d.pillBorder : "#00000000")
-        .bg(on ? d.pillBg : idleBg).text_color(on ? t.foreground : mutedFg)
-        .when(on && !glass, el => el.shadow_xs())
-        .when(Boolean(btnFill), el => el.child(btnFill))
+      return h_flex().id(`panel-${id}`).w(SEG_W).h(24).gap(5).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
+        .text_size(11.5).text_color(on ? t.foreground : mutedFg)
+        .when(on, el => el.font_medium())
         .when(!on, el => el.hover(s => s.bg(hoverBg).text_color(t.foreground)))
         .on_mouse_down("left", stop)
         .on_click((_e, cx) => {
           if (on) closePanelSmooth("panel", cx);
           else openPanelSmooth("panel", id);
         })
-        .child(svg(iconPath).size(13)).child(text);
+        .child(svg(iconPath).size(12.5).text_color(on ? t.accent : mutedFg))
+        .child(text);
     };
 
-    return h_flex().size_full().min_w(0).px(14).pl(lightsPadding).gap(8).items_center().font_family(UI)
+    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(6).items_center().font_family(UI)
       .bg(barBg)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
       .child(
-        h_flex().flex_1().min_w(0).h_full().items_center()
+        h_flex().flex_1().min_w(0).h_full().items_center().gap(4)
           .child(
-            h_flex().id("tab-dock").max_w_full().min_w(0).h(32).p(2.5).gap(3).items_center().rounded_full()
-              .bg(d.dockTrackBg).border(1).border_color(d.dockTrackBorder)
-              .child(h_flex().id("tab-scroll").min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
+            h_flex().id("tab-dock").max_w_full().min_w(0).h(28).p(2).items_center().rounded(9)
+              .bg(d.dockTrackBg)
+              .child(h_flex().id("tab-scroll").min_w(0).h(24).items_center().gap(1).overflow_x_scrollbar().track_scroll(this.scroll)
                 .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
                 .children(shown.map(item)))
-              .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
           )
+          .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       )
-      .when(enabled.includes("files") || enabled.includes("changes"), el =>
+      .when(panelItems.length > 0, el =>
         el.child(
-          h_flex().id("panel-dock").flex_none().h(30).p(2.5).gap(2).items_center().rounded_full()
-            .bg(d.dockTrackBg).border(1).border_color(d.dockTrackBorder)
-            .when(enabled.includes("files"), bar => bar.child(panelButton("files", "Files", "mods/zero-ui/icons/file.svg")))
-            .when(enabled.includes("changes"), bar => bar.child(panelButton("changes", "Changes", "mods/zero-ui/icons/branch.svg")))
+          h_flex().id("panel-dock").relative().flex_none().h(28).p(2).gap(SEG_GAP).items_center().rounded(9)
+            .bg(d.dockTrackBg)
+            .child(
+              div().id("panel-switch-thumb").absolute().top(2).left(2 + thumbIdx * (SEG_W + SEG_GAP)).w(SEG_W).h(24).rounded(7)
+                .bg(d.pillBg)
+                .opacity(activePanelIdx >= 0 ? 1 : 0)
+                .when(animate, thumb => thumb
+                  .spring("left", { response: 220, damping: 0.82 })
+                  .transition("opacity", { duration: 140, easing: "ease-out" })
+                )
+                .child(
+                  div().absolute().bottom(0).left(0).right(0).h(1.5).flex().justify_center()
+                    .child(div().w(12).h(1.5).rounded_full().bg(t.accent))
+                )
+            )
+            .children(panelItems.map(panelSegment))
         )
       )
       .when(w?.buttons, el => el.child(button("minimize", "−", () => run("window.minimize")))

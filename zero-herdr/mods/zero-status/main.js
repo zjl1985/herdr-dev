@@ -3,7 +3,7 @@ import { h_flex } from "gpui-base";
 import { spaces, agents, panes, focused, layout, home, theme, run, window as appWindow, keys, shared } from "herdr";
 
 import { UI, MONO } from "./zero-tokens.js";
-import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, motionOn, openPanelSmooth, setGlassMode, syncGlassLayout, withAlpha } from "./zero-kit.js";
+import { closePanelSmooth, depthTokens, glassOn, motionOn, openPanelSmooth, setGlassMode, syncGlassLayout, withAlpha } from "./zero-kit.js";
 import { StatusCapsuleView } from "./dot-loader.js";
 import { CODEX_SPEED_KEY } from "./switch-shared.js";
 
@@ -39,23 +39,47 @@ function keyHint(action, mac) {
   return parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
 }
 
-function sep(t) {
-  return div().w(1).h(10).flex_none().bg(t.border);
+function sep(d) {
+  return div().w(1).h(10).flex_none().bg(d.divider);
 }
 
-function pill(id, t, tip, onClick, glass = false) {
+function pill(id, t, d, tip, onClick) {
   return h_flex()
     .id(id)
     .h(20)
     .px(6)
     .gap(5)
-    .rounded(5)
+    .rounded(6)
     .flex_none()
     .items_center()
     .cursor_pointer()
-    .hover((s) => s.bg(glass ? glassBg(t.hover, "88", true) : t.hover).text_color(t.foreground))
+    .hover((s) => s.bg(d.hoverPill).text_color(t.foreground))
     .tooltip(tip)
     .on_click(onClick);
+}
+
+function miniSwitch(id, on, t, d, animate) {
+  return div()
+    .id(id)
+    .relative()
+    .w(22)
+    .h(12)
+    .flex_none()
+    .rounded_full()
+    .bg(on ? t.accent : d.switchTrackOff)
+    .border(0.5)
+    .border_color(on ? withAlpha("#ffffff", "28") : d.switchTrackBorder)
+    .child(
+      div()
+        .id(`${id}-knob`)
+        .absolute()
+        .top(1.5)
+        .left(on ? 11.5 : 1.5)
+        .size(8)
+        .rounded_full()
+        .bg(on ? (t.accent_foreground ?? "#ffffff") : d.switchThumbOff)
+        .when(animate, (k) => k.spring("left", { response: 200, damping: 0.82 }))
+    );
 }
 
 export default class ZeroStatus extends View {
@@ -211,7 +235,8 @@ export default class ZeroStatus extends View {
       this.capsuleState.sig = `${urgentStatus}:${capsuleLabel}:${capsuleSub}:${motionOn()}`;
     }
 
-    const agentPill = this.agentCapsule ?? pill("zero-status-agents", t, capsuleTip, jumpAgent)
+    const animate = motionOn();
+    const agentPill = this.agentCapsule ?? pill("zero-status-agents", t, d, capsuleTip, jumpAgent)
       .child(div().id("zero-status-agent-dot").size(5).flex_none().rounded_full().bg(dotColor))
       .child(div().text_color(dotColor).font_medium().child(capsuleLabel))
       .when(Boolean(capsuleSub), (el) => el.child(div().text_color(t.dim).child(capsuleSub)));
@@ -219,11 +244,12 @@ export default class ZeroStatus extends View {
     return h_flex()
       .id("zero-status-bar")
       .size_full()
-      .px(12)
+      .px(10)
       .gap(6)
       .items_center()
-      .bg(glass ? glassBg(t.chrome, "72", true) : t.chrome)
-      .when(glass, (el) => el.border_t(1).border_color(withAlpha(t.foreground, "18")))
+      .bg(d.deskBg)
+      .border_t(0.5)
+      .border_color(d.divider)
       .font_family(UI)
       .text_size(11)
       .text_color(t.muted)
@@ -231,10 +257,10 @@ export default class ZeroStatus extends View {
         pill(
           "zero-status-space",
           t,
+          d,
           (space?.machine ? `Remote: ${space.machine}` : "This computer") +
             (pickerKey ? ` · Switch (${pickerKey})` : " · Switch space"),
-          () => run("mod.open", { name: "picker" }),
-          glass
+          () => run("mod.open", { name: "picker" })
         )
           .child(
             svg(`mods/zero-ui/icons/${space?.machine ? "server" : "monitor"}.svg`)
@@ -245,14 +271,14 @@ export default class ZeroStatus extends View {
       )
       .when(Boolean(branch), (bar) =>
         bar
-          .child(sep(t))
+          .child(sep(d))
           .child(
             pill(
               "zero-status-branch",
               t,
+              d,
               "Toggle Git changes",
-              (_e, cx) => this.toggleSidePanel("changes", cx),
-              glass
+              (_e, cx) => this.toggleSidePanel("changes", cx)
             )
               .child(svg("mods/zero-ui/icons/branch.svg").size(11.5).text_color(t.accent))
               .child(div().max_w(140).truncate().text_color(t.muted).child(branch))
@@ -260,32 +286,32 @@ export default class ZeroStatus extends View {
       )
       .when(showCwd, (bar) =>
         bar
-          .child(sep(t))
+          .child(sep(d))
           .child(
             pill(
               "zero-status-cwd",
               t,
+              d,
               `${rawCwd || cwd} · Toggle files`,
-              (_e, cx) => this.toggleSidePanel("files", cx),
-              glass
+              (_e, cx) => this.toggleSidePanel("files", cx)
             ).child(div().max_w(200).truncate().text_color(t.dim).child(cwd))
           )
       )
-      .child(sep(t))
+      .child(sep(d))
       .child(agentPill)
       .when(showCodexSpeed, (bar) =>
         bar
-          .child(sep(t))
+          .child(sep(d))
           .child(
             pill(
               "zero-status-codex-speed",
               t,
+              d,
               `Codex ${codexSpeed.label} · ${codexSpeed.hint}` +
                 (statusOpen ? "" : "\nClick to open Telemetry panel"),
               () => {
                 if (!statusOpen && statusPanel) openPanelSmooth("zero-herdr");
-              },
-              glass
+              }
             )
               .h(19)
               .px(codexSpeed.boosted ? 7 : 6)
@@ -343,74 +369,62 @@ export default class ZeroStatus extends View {
         pill(
           "zero-status-glass-toggle",
           t,
+          d,
           glass ? "Frosted glass on · click for solid UI" : "Solid UI · click for frosted glass",
           (_e, cx) => {
             this._syncedGlassBg = null;
             setGlassMode(!glass, t);
             cx.notify();
-          },
-          glass
+          }
         )
-          .child(
-            div()
-              .size(4)
-              .rounded_full()
-              .bg(glass ? t.accent : t.dim)
-          )
+          .gap(6)
+          .child(miniSwitch("zero-switch-glass", glass, t, d, animate))
           .child(
             div()
               .text_color(glass ? t.foreground : t.dim)
               .child("Glass")
           )
       )
-      .child(sep(t))
+      .child(sep(d))
       .when(Boolean(statusPanel), (bar) =>
         bar
           .child(
             pill(
               "zero-status-panel-toggle",
               t,
+              d,
               statusOpen ? "Hide telemetry panel" : "Show telemetry panel",
-              (_e, cx) => (statusOpen ? closePanelSmooth("zero-herdr", cx) : openPanelSmooth("zero-herdr")),
-              glass
+              (_e, cx) => (statusOpen ? closePanelSmooth("zero-herdr", cx) : openPanelSmooth("zero-herdr"))
             )
-              .child(
-                div()
-                  .size(4)
-                  .rounded_full()
-                  .bg(statusOpen ? t.accent : t.dim)
-              )
+              .gap(6)
+              .child(miniSwitch("zero-switch-telemetry", statusOpen, t, d, animate))
               .child(
                 div()
                   .text_color(statusOpen ? t.muted : t.dim)
                   .child("Telemetry")
               )
           )
-          .child(sep(t))
+          .child(sep(d))
       )
       .child(
-        pill("zero-status-palette", t, "Command palette", () => run("app.palette"), glass)
-          .when(Boolean(paletteKey), (el) => {
-            const keyFill = gradientLayer(d.keycapTop, d.keycapBottom);
-            return el.child(
+        pill("zero-status-palette", t, d, "Command palette", () => run("app.palette"))
+          .when(Boolean(paletteKey), (el) =>
+            el.child(
               div()
-                .relative()
-                .overflow_hidden()
                 .px(5)
                 .h(16)
-                .rounded(4)
+                .rounded(4.5)
                 .bg(d.keycapBg)
                 .border(0.5)
                 .border_color(d.keycapBorder)
-                .when(!glass, (k) => k.shadow_xs())
                 .flex()
                 .items_center()
+                .font_family(MONO)
                 .text_size(9.5)
                 .text_color(t.muted)
-                .when(Boolean(keyFill), (k) => k.child(keyFill))
                 .child(paletteKey)
-            );
-          })
+            )
+          )
           .child(div().text_color(t.dim).child("Commands"))
       );
   }

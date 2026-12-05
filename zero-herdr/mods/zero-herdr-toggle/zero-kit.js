@@ -105,11 +105,11 @@ export function depthTokens(t, { glass = glassOn() } = {}) {
       ? (t?.popover ?? t?.surface ?? "#ffffff")
       : (t?.raised ?? t?.popover ?? t?.surface);
   const pillBase = glass
-    ? glassBg(dark ? fg : "#ffffff", dark ? "24" : "b8", true)
-    : (dark ? mixHex(brightRaised, fg, 0.08) : "#ffffff");
+    ? glassBg(dark ? fg : "#ffffff", dark ? "1c" : "bc", true)
+    : (dark ? mixHex(bg, fg, 0.055) : "#ffffff");
   const keycapBase = glass
-    ? glassBg(dark ? fg : "#ffffff", dark ? "1a" : "98", true)
-    : (dark ? mixHex(t?.raised ?? t?.popover ?? surface, fg, 0.04) : brightRaised);
+    ? glassBg(dark ? fg : "#ffffff", dark ? "14" : "96", true)
+    : (dark ? mixHex(bg, fg, 0.04) : brightRaised);
   return {
     dark,
     // Deep recessed desk & carved 3px double-bezel outer housing (Square AI / hardware craft)
@@ -118,64 +118,86 @@ export function depthTokens(t, { glass = glassOn() } = {}) {
       ? glassBg(dark ? "#000000" : canvas, dark ? "52" : "44", true)
       : (dark ? mixHex(canvas, "#000000", 0.16) : mixHex(canvas, "#000000", 0.05)),
     bezelTrayBorder: glass
-      ? (dark ? "#ffffff22" : "#00000018")
-      : (dark ? "#ffffff1a" : "#00000018"),
+      ? (dark ? "#ffffff20" : "#00000018")
+      : (dark ? "#ffffff18" : "#00000018"),
     // Floating inner panel plate
     panelBg: glass ? glassBg(bg, dark ? "cc" : "d8", true) : bg,
     panelOuterRing: glass
       ? (dark ? "#00000068" : "#00000018")
       : (dark ? "#00000088" : "#0000001a"),
     panelInnerRim: glass
-      ? (dark ? "#ffffff38" : "#ffffffea")
-      : (dark ? "#ffffff2a" : "#fffffff0"),
+      ? (dark ? "#ffffff30" : "#ffffffea")
+      : (dark ? "#ffffff24" : "#fffffff0"),
     panelTopSheen: glass
-      ? (dark ? "#ffffff54" : "#fffffff8")
-      : (dark ? "#ffffff3c" : "#ffffff"),
-    // Recessed capsule dock track (tab strip & toolbar button clusters)
+      ? (dark ? "#ffffff48" : "#fffffff8")
+      : (dark ? "#ffffff34" : "#ffffff"),
+    // Deep obsidian navigation drawer & inset wells (Sean Galt Clean Menu)
+    drawerBg: glass
+      ? glassBg(chrome, dark ? "c4" : "d2", true)
+      : (dark ? mixHex(canvas, chrome, 0.72) : surface),
+    drawerBorder: glass
+      ? (dark ? "#ffffff22" : "#00000016")
+      : (dark ? "#ffffff16" : "#00000014"),
+    drawerWellBg: glass
+      ? glassBg(dark ? "#000000" : "#ffffff", dark ? "3e" : "46", true)
+      : (dark ? mixHex(canvas, "#000000", 0.22) : mixHex(canvas, "#000000", 0.05)),
+    drawerWellBorder: glass
+      ? (dark ? "#ffffff18" : "#00000012")
+      : (dark ? "#ffffff12" : "#00000012"),
+    // Recessed hardware switch & dock track (tab strip, Files/Changes switch, toolbar clusters)
     dockTrackBg: glass
-      ? glassBg(dark ? "#000000" : "#ffffff", dark ? "44" : "48", true)
-      : (dark ? mixHex(canvas, "#000000", 0.24) : mixHex(canvas, "#000000", 0.06)),
+      ? glassBg(dark ? "#000000" : "#ffffff", dark ? "46" : "4a", true)
+      : (dark ? mixHex(canvas, "#000000", 0.28) : mixHex(canvas, "#000000", 0.065)),
     dockTrackBorder: glass
-      ? (dark ? "#ffffff20" : "#00000016")
-      : (dark ? "#ffffff18" : "#00000016"),
-    // Main terminal pane header: crisp top-lit glass sheen dissolving seamlessly into terminal
+      ? (dark ? "#ffffff1c" : "#00000014")
+      : (dark ? "#ffffff14" : "#00000014"),
+    // Mini tactile toggle switch (bottom status bar)
+    switchTrackOff: glass
+      ? glassBg("#000000", dark ? "56" : "1c", true)
+      : (dark ? mixHex(canvas, "#000000", 0.36) : mixHex(canvas, "#000000", 0.14)),
+    switchTrackBorder: glass
+      ? (dark ? "#ffffff22" : "#00000018")
+      : (dark ? "#ffffff1a" : "#00000016"),
+    switchThumbOff: dark ? mixHex(surface, fg, 0.26) : "#ffffff",
+    divider: dark ? "#ffffff12" : "#00000012",
+    // Main terminal pane header
     paneHeaderTop: glass
-      ? glassBg("#ffffff", dark ? "16" : "40", true)
-      : (dark ? mixHex(bg, "#ffffff", 0.08) : "#ffffff"),
+      ? glassBg("#ffffff", dark ? "12" : "36", true)
+      : (dark ? mixHex(bg, "#ffffff", 0.05) : "#ffffff"),
     paneHeaderBottom: glass ? "#ffffff00" : bg,
-    paneTopSheen: glass ? (dark ? "#ffffff50" : "#fffffff4") : (dark ? "#ffffff38" : "#ffffff"),
-    // Floating card tokens
-    cardBorder: glass ? (dark ? "#ffffff34" : "#00000016") : (dark ? "#ffffff26" : "#00000014"),
+    paneTopSheen: glass ? (dark ? "#ffffff48" : "#fffffff4") : (dark ? "#ffffff30" : "#ffffff"),
+    // Floating card tokens (single clean subtle hairline)
+    cardBorder: glass ? (dark ? "#ffffff1e" : "#00000014") : (dark ? "#ffffff12" : "#00000012"),
     cardTop: glass ? glassBg(surface, dark ? "c4" : "d2", true) : (dark ? mixHex(surface, "#ffffff", 0.04) : "#ffffff"),
     cardBottom: glass ? glassBg(surface, dark ? "b2" : "bc", true) : (dark ? mixHex(surface, "#000000", 0.05) : mixHex(surface, "#c9c1b4", 0.08)),
-    cardSheen: glass ? (dark ? "#ffffff48" : "#fffffff0") : (dark ? "#ffffff34" : "#ffffff"),
-    // Signature Rex Liquid Glass Capsule: high-contrast satin body + luminous 1px rim + bright top lip
+    cardSheen: glass ? (dark ? "#ffffff44" : "#fffffff0") : (dark ? "#ffffff2e" : "#ffffff"),
+    // Anodized dark obsidian active surface (tonal lift, ultra-faint optional rim)
     pillBg: pillBase,
     pillTop: glass
-      ? (dark ? "#ffffff2a" : "#ffffffdc")
-      : (dark ? mixHex(brightRaised, "#ffffff", 0.16) : "#ffffff"),
+      ? (dark ? "#ffffff20" : "#ffffffdc")
+      : (dark ? mixHex(pillBase, "#ffffff", 0.06) : "#ffffff"),
     pillBottom: glass
-      ? (dark ? "#00000018" : "#ffffff66")
-      : (dark ? mixHex(brightRaised, "#000000", 0.12) : mixHex(brightRaised, "#cfc7b9", 0.12)),
+      ? (dark ? "#00000014" : "#ffffff66")
+      : (dark ? mixHex(pillBase, "#000000", 0.06) : mixHex(brightRaised, "#cfc7b9", 0.1)),
     pillBorder: glass
-      ? (dark ? "#ffffff4c" : "#ffffffea")
-      : (dark ? "#ffffff3e" : "#0000001c"),
+      ? (dark ? "#ffffff1e" : "#ffffffd8")
+      : (dark ? "#ffffff12" : "#00000012"),
     pillOuterRing: glass
-      ? (dark ? "#00000060" : "#00000016")
-      : (dark ? "#00000078" : "#00000018"),
+      ? (dark ? "#00000040" : "#00000012")
+      : (dark ? "#00000048" : "#00000012"),
     pillSheen: glass
-      ? (dark ? "#ffffff6a" : "#ffffff")
-      : (dark ? "#ffffff52" : "#ffffff"),
-    // Subtle hover pill mist
+      ? (dark ? "#ffffff40" : "#ffffff")
+      : (dark ? "#ffffff26" : "#ffffff"),
+    // Subtle hover mist (pure native quad)
     hoverPill: glass
-      ? (dark ? "#ffffff16" : "#0000000e")
-      : (dark ? mixHex(chrome, fg, 0.1) : mixHex(chrome, "#000000", 0.06)),
+      ? (dark ? "#ffffff14" : "#0000000c")
+      : (dark ? "#ffffff0c" : "#00000009"),
     // Tactile micro-keycap (+, shortcut badge, secondary controls)
     keycapBg: keycapBase,
-    keycapTop: glass ? keycapBase : (dark ? mixHex(keycapBase, "#ffffff", 0.06) : "#ffffff"),
-    keycapBottom: glass ? keycapBase : (dark ? mixHex(keycapBase, "#000000", 0.08) : mixHex(keycapBase, "#cfc7b9", 0.14)),
-    keycapBorder: glass ? (dark ? "#ffffff30" : "#00000016") : (dark ? "#ffffff28" : "#00000016"),
-    keycapSheen: glass ? (dark ? "#ffffff44" : "#ffffffe4") : (dark ? "#ffffff30" : "#ffffff"),
+    keycapTop: glass ? keycapBase : (dark ? mixHex(keycapBase, "#ffffff", 0.05) : "#ffffff"),
+    keycapBottom: glass ? keycapBase : (dark ? mixHex(keycapBase, "#000000", 0.06) : mixHex(keycapBase, "#cfc7b9", 0.12)),
+    keycapBorder: glass ? (dark ? "#ffffff1a" : "#00000012") : (dark ? "#ffffff12" : "#00000012"),
+    keycapSheen: glass ? (dark ? "#ffffff38" : "#ffffffe4") : (dark ? "#ffffff24" : "#ffffff"),
     // Concave carved recessed well
     wellBorder: glass ? (dark ? "#00000040" : "#00000014") : (dark ? "#00000058" : "#00000014"),
     wellTop: glass ? (dark ? "#00000038" : "#00000010") : (dark ? "#131210" : "#e5dfd4"),
@@ -184,18 +206,10 @@ export function depthTokens(t, { glass = glassOn() } = {}) {
   };
 }
 
-/** Wrap a floating panel in a 3px machined double-bezel housing (Square AI / hardware craft, pure GPUI quads). */
-export function panelBezelFrame(id, inner, d, { radius = 16, glass = glassOn() } = {}) {
-  let frame = div()
-    .id(id)
-    .size_full()
-    .min_h(0)
-    .p(3)
-    .rounded(radius)
-    .bg(d.bezelTrayBg)
-    .border(1)
-    .border_color(d.bezelTrayBorder);
-  frame = glass ? frame.shadow_sm() : frame.shadow_md();
+/** Wrap a floating panel cleanly with a single subtle shadow (no double-bezel clutter). */
+export function panelBezelFrame(id, inner, _d, { radius = 12, glass = glassOn() } = {}) {
+  let frame = div().id(id).size_full().min_h(0).rounded(radius);
+  if (!glass) frame = frame.shadow_sm();
   return frame.child(inner);
 }
 
@@ -214,13 +228,9 @@ export function setGlassMode(enabled, themeColors) {
   const dark = isDarkHex(surfaceBase);
   // Two-tier glass depth: airy frosted surround (~42% dark / ~48% light) + deep floating terminal pane (~80% dark / ~84% light)
   const chromeTint = glassBg(chromeBase, dark ? "6a" : "7a", true);
-  const trayTint = glassBg(chromeBase, dark ? "46" : "58", true);
-  const rimTint = dark ? "#ffffff22" : "#00000018";
   const paneTint = glassBg(bgBase, dark ? "cc" : "d6", true);
-  const paneBorder = dark ? "#ffffff20" : "#00000016";
-  const paneFocus = dark ? "#ffffff34" : "#00000026";
+  const paneBorder = dark ? "#ffffff1c" : "#00000014";
   const sidebar = findLayoutNode(next, "sidebar");
-  const mainRim = findLayoutNode(next, "main-rim");
   const main = findLayoutNode(next, "main");
   if (on) {
     next.window_blur = true;
@@ -232,23 +242,17 @@ export function setGlassMode(enabled, themeColors) {
     delete nextColors.popover;
     next.colors = nextColors;
     if (sidebar) sidebar.background = "#00000000";
-    if (mainRim) {
-      mainRim.radius = 17;
-      mainRim.padding = [1, 1];
-      mainRim.background = rimTint;
-      mainRim.shadow = "sm";
-    }
     if (main) {
-      main.radius = 16;
-      main.padding = [3, 3];
-      main.background = trayTint;
+      main.radius = 12;
+      delete main.padding;
+      delete main.background;
       delete main.shadow;
     }
     if (main?.content?.pane) {
-      main.content.pane.radius = 13;
+      main.content.pane.radius = 12;
       main.content.pane.background = paneTint;
       main.content.pane.border = { width: 0.75, color: paneBorder };
-      main.content.pane.focus = { width: 0.75, color: paneFocus };
+      main.content.pane.focus = { width: 0.75, color: paneBorder };
       delete main.content.pane.shadow;
     }
   } else {
@@ -262,24 +266,18 @@ export function setGlassMode(enabled, themeColors) {
       if (Object.keys(next.colors).length === 0) delete next.colors;
     }
     if (sidebar) sidebar.background = "canvas";
-    if (mainRim) {
-      mainRim.radius = 17;
-      mainRim.padding = [1, 1];
-      mainRim.background = "border";
-      mainRim.shadow = "md";
-    }
     if (main) {
-      main.radius = 16;
-      main.padding = [3, 3];
-      main.background = "chrome";
+      main.radius = 12;
+      delete main.padding;
+      delete main.background;
       delete main.shadow;
     }
     if (main?.content?.pane) {
-      main.content.pane.radius = 13;
+      main.content.pane.radius = 12;
       main.content.pane.background = "background";
       main.content.pane.border = { width: 1, color: "border" };
-      main.content.pane.focus = { width: 1, color: "input" };
-      delete main.content.pane.shadow;
+      main.content.pane.focus = { width: 1, color: "border" };
+      main.content.pane.shadow = "sm";
     }
   }
   run("layout.set", { layout: next });
@@ -295,12 +293,8 @@ export function syncGlassLayout(themeColors) {
   const bgBase = themeColors?.background ?? surfaceBase;
   const dark = isDarkHex(surfaceBase);
   const wantBg = glassBg(chromeBase, dark ? "6a" : "7a", true);
-  const wantTrayBg = glassBg(chromeBase, dark ? "46" : "58", true);
-  const wantRim = dark ? "#ffffff22" : "#00000018";
   const wantPaneBg = glassBg(bgBase, dark ? "cc" : "d6", true);
-  const wantBorder = dark ? "#ffffff20" : "#00000016";
-  const wantFocus = dark ? "#ffffff34" : "#00000026";
-  const mainRim = findLayoutNode(current, "main-rim");
+  const wantBorder = dark ? "#ffffff1c" : "#00000014";
   const main = findLayoutNode(current, "main");
   const needsUpdate =
     !current.window_blur ||
@@ -309,13 +303,11 @@ export function syncGlassLayout(themeColors) {
     current.colors?.canvas !== "#00000000" ||
     current.colors?.background !== "#00000000" ||
     Boolean(current.colors?.popover) ||
-    (mainRim && (mainRim.background !== wantRim || mainRim.shadow !== "sm")) ||
-    main?.background !== wantTrayBg ||
     Boolean(main?.shadow) ||
-    main?.content?.pane?.radius !== 13 ||
+    main?.content?.pane?.radius !== 12 ||
     main?.content?.pane?.background !== wantPaneBg ||
     main?.content?.pane?.border?.color !== wantBorder ||
-    main?.content?.pane?.focus?.color !== wantFocus ||
+    main?.content?.pane?.focus?.color !== wantBorder ||
     Boolean(main?.content?.pane?.shadow);
   if (!needsUpdate) return false;
   setGlassMode(true, themeColors);

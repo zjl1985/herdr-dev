@@ -3,7 +3,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { T, UI, MONO } from "./zero-tokens.js";
-import { depthTokens, glassBg, glassOn, gradientLayer, motionOn, programIcon, withAlpha } from "./zero-kit.js";
+import { depthTokens, glassOn, motionOn, programIcon, withAlpha } from "./zero-kit.js";
 import { DotLoaderView, StatusCapsuleView } from "./dot-loader.js";
 import { panes, props, run, theme, home } from "herdr";
 
@@ -23,12 +23,12 @@ function folder(cwd) {
 function button(t, d, id, name, tip, command, args, danger = false) {
   return div()
     .id(id)
-    .size(24)
+    .size(20)
     .flex_none()
     .flex()
     .items_center()
     .justify_center()
-    .rounded_full()
+    .rounded(6)
     .cursor_pointer()
     .text_color(t.dim)
     .hover((s) => s.bg(danger ? t.blocked + "22" : d.hoverPill).text_color(danger ? t.blocked : t.foreground))
@@ -38,7 +38,7 @@ function button(t, d, id, name, tip, command, args, danger = false) {
       run(command, args);
     })
     .on_click((_e, cx) => cx.stop_propagation())
-    .child(svg(`mods/zero-ui/icons/${name}.svg`).size(13.5));
+    .child(svg(`mods/zero-ui/icons/${name}.svg`).size(12.5));
 }
 
 export default class ClaudePane extends View {
@@ -93,7 +93,6 @@ export default class ClaudePane extends View {
       this.blockedState.sig = `${blocked}:${motionEnabled}`;
     }
 
-    const sheen = gradientLayer(d.paneHeaderTop, d.paneHeaderBottom);
     return h_flex()
       .id(`cpane-head-${pane}`)
       .relative()
@@ -104,11 +103,10 @@ export default class ClaudePane extends View {
       .gap(8)
       .items_center()
       .bg(glass ? "#00000000" : t.background)
-      .rounded_t(12.5)
+      .rounded_t(11.5)
       .font_family(UI)
       .text_size(12)
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(sheen), (el) => el.child(sheen))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).font_family(MONO).text_size(10.5).tooltip(p.cwd ?? "").child(folder(p.cwd)))
@@ -126,13 +124,8 @@ export default class ClaudePane extends View {
         h_flex()
           .flex_none()
           .h(24)
-          .px(3)
-          .gap(1)
+          .gap(2)
           .items_center()
-          .rounded_full()
-          .bg(d.dockTrackBg)
-          .border(0.5)
-          .border_color(d.dockTrackBorder)
           .child(button(t, d, `cp-r-${pane}`, "split-right", "Split right", "pane.split", { direction: "right", pane }))
           .child(button(t, d, `cp-d-${pane}`, "split-down", "Split down", "pane.split", { direction: "down", pane }))
           .when(siblings > 1 || p.zoomed, (el) =>

@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { T, UI, MONO as ZERO_MONO } from "./zero-tokens.js";
-import { depthTokens, glassBg, glassOn, gradientLayer } from "./zero-kit.js";
+import { depthTokens, glassBg, glassOn } from "./zero-kit.js";
 import {
   spaces,
   agents,
@@ -151,7 +151,7 @@ function iconBtn(id, iconPath, t, onClick) {
   return div()
     .id(id)
     .size(24)
-    .rounded_full()
+    .rounded(6)
     .flex_none()
     .flex()
     .items_center()
@@ -164,7 +164,7 @@ function iconBtn(id, iconPath, t, onClick) {
     .child(svg(iconPath).size(13));
 }
 
-// 一行：边缘槽（收起时精确居中可见）+ 正文槽（展开后可见）。悬停不改几何尺寸，保证零重排丝滑开合。
+// 一行：边缘槽（收起时精确居中可见）+ 正文槽（展开后可见）。纯 GPUI 原生 quad，零阴影/零画布回调。
 function row(
   id,
   onRight,
@@ -172,29 +172,17 @@ function row(
   edgeEl,
   bodyEl,
   t,
-  { interactive = true, selected = false, expanded = false, rail = false, depth = null, glass = false } = {}
+  { interactive = true, selected = false, expanded = false, rail = false, depth = null, well = false } = {}
 ) {
   const lifted = selected && expanded;
   const edgeSlot = div()
-    .w(EDGE - 8)
+    .w(EDGE - 12)
     .h_full()
     .relative()
     .flex_none()
     .flex()
     .items_center()
     .justify_center()
-    .when(rail && !lifted, (slot) =>
-      slot.child(
-        div()
-          .absolute()
-          .when(!onRight, (bar) => bar.left(1))
-          .when(onRight, (bar) => bar.right(1))
-          .w(2)
-          .h(14)
-          .rounded_full()
-          .bg(t.accent)
-      )
-    )
     .child(edgeEl);
 
   const bodySlot = h_flex()
@@ -203,62 +191,61 @@ function row(
     .h_full()
     .items_center()
     .gap(6)
-    .pl(10)
+    .pl(8)
     .pr(10)
     .child(bodyEl);
 
-  const pillFill = lifted && depth ? gradientLayer(depth.pillTop, depth.pillBottom) : null;
-  let r = h_flex()
+  let inner = h_flex()
     .id(id)
     .relative()
-    .overflow_hidden()
+    .w_full()
     .h(height)
     .flex_none()
     .items_center()
-    .rounded_full()
-    .when(!lifted && onRight, (s) => s.ml(6).mr(4))
-    .when(!lifted && !onRight, (s) => s.ml(4).mr(6))
-    .when(lifted, (s) =>
-      s
-        .w_full()
-        .bg(depth?.pillBg ?? t.selected)
-        .border(1)
-        .border_color(depth?.pillBorder ?? t.border)
-        .when(Boolean(pillFill), (el) => el.child(pillFill))
-    );
+    .rounded(8)
+    .when(lifted, (s) => s.bg(depth?.pillBg ?? t.selected))
+    .when(well && expanded, (s) => s.bg(depth?.drawerWellBg ?? t.canvas));
 
   if (interactive) {
-    r = r.cursor_pointer().hover((s) => s.bg(lifted ? (depth?.pillBg ?? t.selected) : (depth?.hoverPill ?? t.hover)));
+    inner = inner
+      .cursor_pointer()
+      .hover((s) =>
+        s.bg(lifted ? (depth?.pillBg ?? t.selected) : (depth?.hoverPill ?? t.hover))
+      );
   }
-  const inner = onRight ? r.child(bodySlot).child(edgeSlot) : r.child(edgeSlot).child(bodySlot);
-  if (!lifted) return inner;
+  inner = onRight ? inner.child(bodySlot).child(edgeSlot) : inner.child(edgeSlot).child(bodySlot);
+
+  // 外层行容器：保证 44px 收起槽严格居中（6 + 32 + 6 = 44），左侧用干净的 2.5×14 陶土橙细标不挤压图标
   return div()
-    .id(`${id}-wrap`)
+    .relative()
+    .w_full()
     .flex_none()
-    .rounded_full()
-    .border(0.5)
-    .border_color(depth?.pillOuterRing ?? "#00000048")
-    .when(!glass, (el) => el.shadow_sm())
-    .when(onRight, (s) => s.ml(6).mr(4))
-    .when(!onRight, (s) => s.ml(4).mr(6))
+    .px(6)
+    .when(rail, (wrap) =>
+      wrap.child(
+        div()
+          .absolute()
+          .top(Math.floor((height - 14) / 2))
+          .when(!onRight, (bar) => bar.left(1.5))
+          .when(onRight, (bar) => bar.right(1.5))
+          .w(2.5)
+          .h(14)
+          .rounded_full()
+          .bg(t.accent)
+      )
+    )
     .child(inner);
 }
 
-function tile(content, { active = false, depth = null, glass = false } = {}, t) {
+function tile(content, { active = false, depth = null } = {}, t) {
   return div()
     .relative()
     .size(TILE)
-    .rounded_full()
+    .rounded(8)
     .flex()
     .items_center()
     .justify_center()
-    .when(active, (d) =>
-      d
-        .bg(depth?.pillBg ?? t.selected)
-        .border(0.75)
-        .border_color(depth?.pillBorder ?? t.border)
-        .when(!glass, (el) => el.shadow_xs())
-    )
+    .when(active, (d) => d.bg(depth?.pillBg ?? t.selected))
     .child(content);
 }
 
@@ -286,23 +273,31 @@ function statusBadge(id, status, t, haloBg, corner = "bottom") {
     );
 }
 
-// 分组标题：收起态是居中 12px 细刻线，展开态是 Geist Mono 微大写标签 + 计数
-function sectionLabel(id, label, rightEl, onRight, t) {
-  const edge = div().w(12).h(1).rounded_full().bg(t.border);
-  const body = h_flex()
-    .w_full()
-    .items_center()
-    .justify_between()
-    .font_family(UI)
-    .child(div().text_size(11).font_medium().text_color(t.muted).child(label))
-    .when(Boolean(rightEl), (s) => s.child(rightEl));
-  return row(id, onRight, 22, edge, body, t, { interactive: false }).mt(10);
+// 分组标题：收起态是居中 12px 细刻线，展开态与图标左边缘严格对齐（Michael Filipiuk 原则）
+function sectionLabel(id, label, rightEl, onRight, t, { expanded = false, depth = null } = {}) {
+  if (expanded) {
+    return h_flex()
+      .id(id)
+      .w_full()
+      .h(20)
+      .mt(9)
+      .pl(15)
+      .pr(14)
+      .items_center()
+      .justify_between()
+      .font_family(MONO)
+      .child(div().text_size(9.5).font_medium().text_color(t.dim).child(label.toUpperCase()))
+      .when(Boolean(rightEl), (s) => s.child(rightEl));
+  }
+  const edge = div().w(14).h(1).rounded_full().bg(depth?.divider ?? t.border);
+  const body = div();
+  return row(id, onRight, 18, edge, body, t, { interactive: false }).mt(6);
 }
 
-// 对称分割线行：收起态只显示边缘居中细线，绝不戳穿胶囊右边框；展开态自然延伸
-function dividerRow(id, onRight, t) {
-  const edge = div().w(14).h(1).rounded_full().bg(t.border);
-  const body = div().w_full().h(1).bg(t.border);
+// 对称分割线行：收起态只显示边缘居中细线，展开态柔和延伸
+function dividerRow(id, onRight, t, depth = null) {
+  const edge = div().w(14).h(1).rounded_full().bg(depth?.divider ?? t.border);
+  const body = div().w_full().h(1).bg(depth?.divider ?? t.border);
   return row(id, onRight, 10, edge, body, t, { interactive: false }).mt(4).mb(2);
 }
 
@@ -318,7 +313,10 @@ export default class ClaudeDrawer extends View {
       cx.timer.after(10, (cx) => this.refreshHosts(cx));
       cx.timer.every(15000, (cx) => this.refreshHosts(cx));
       cx.timer.every(1000, (cx) => {
-        if (agents().some((a) => a.status === "working")) cx.notify();
+        const p = placement();
+        if ((!p || p.hovered || props()?.pinned) && agents().some((a) => a.status === "working")) {
+          cx.notify();
+        }
       });
     }
   }
@@ -564,12 +562,12 @@ export default class ClaudeDrawer extends View {
       .when(pinned, (r) => r.w_full().h_full().flex_none().overflow_y_scrollbar())
       .when(!pinned, (r) => r.w(SIDEBAR_W))
       .when(!pinned && !ghost && glass, (r) =>
-        r.bg(depth.panelBg).rounded(14).border(0.75).border_color(depth.panelInnerRim)
+        r.bg(depth.panelBg).rounded(12)
       )
       .relative()
       .pt(topPad)
       .pb(5)
-      .gap(3)
+      .gap(2)
       .font_family(UI)
       .text_size(12.5)
       .opacity(on ? 1 : 0)
@@ -577,18 +575,15 @@ export default class ClaudeDrawer extends View {
       .transition("opacity", { duration: FADE_MS, easing: "ease-out" })
       .transition("left", { duration: FADE_MS + 40, easing: "ease-out" });
 
-    // 1. 顶部：猫咪徽记 + 品牌标题 + 搜索 / 侧栏切换
+    // 1. 顶部：干净的猫咪徽记 + 品牌标题 + 微标签 + 搜索 / 侧栏切换（无多余边框）
     const brandEdge = div()
       .size(TILE)
-      .rounded_full()
-      .bg(withAlpha(t.accent, "1a"))
-      .border(0.75)
-      .border_color(withAlpha(t.accent, "44"))
-      .when(!glass, (el) => el.shadow_xs())
+      .rounded(8)
+      .bg(withAlpha(t.accent, "16"))
       .flex()
       .items_center()
       .justify_center()
-      .child(image(CAT_LOGO).w(19).h(19).flex_none());
+      .child(image(CAT_LOGO).w(18).h(18).flex_none());
 
     const brandBody = h_flex()
       .w_full()
@@ -597,7 +592,7 @@ export default class ClaudeDrawer extends View {
       .child(
         h_flex()
           .min_w(0)
-          .items_baseline()
+          .items_center()
           .gap(6)
           .child(
             div()
@@ -608,8 +603,14 @@ export default class ClaudeDrawer extends View {
           )
           .child(
             div()
+              .px(5)
+              .h(15)
+              .rounded(4)
+              .bg(depth.hoverPill)
+              .flex()
+              .items_center()
               .font_family(MONO)
-              .text_size(9.5)
+              .text_size(8.5)
               .text_color(t.dim)
               .child("HERDR")
           )
@@ -639,18 +640,13 @@ export default class ClaudeDrawer extends View {
             )
           )
       );
-    root.child(row("drawer-header", onRight, 34, brandEdge, brandBody, t, { interactive: false }));
+    root.child(row("drawer-header", onRight, 34, brandEdge, brandBody, t, { interactive: false, depth }));
 
-    // 新建空间：精致圆形玻璃键帽
+    // 新建空间：收起态柔底无框，展开态柔和凹槽 + 简洁快捷键
     const newEdge = div()
-      .relative()
-      .overflow_hidden()
       .size(TILE)
-      .rounded_full()
-      .bg(depth.keycapBg)
-      .border(0.75)
-      .border_color(depth.keycapBorder)
-      .when(!glass, (el) => el.shadow_xs())
+      .rounded(8)
+      .when(!expanded, (el) => el.bg(depth.hoverPill))
       .flex()
       .items_center()
       .justify_center()
@@ -659,12 +655,24 @@ export default class ClaudeDrawer extends View {
       .w_full()
       .items_center()
       .justify_between()
-      .child(div().text_size(12.5).text_color(t.muted).child("New space"))
+      .child(div().text_size(12).text_color(t.muted).child("New space"))
       .when(Boolean(newSpaceKey), (el) =>
-        el.child(div().font_family(MONO).text_size(10).text_color(t.dim).child(newSpaceKey))
+        el.child(
+          div()
+            .px(5)
+            .h(17)
+            .rounded(4)
+            .bg(depth.hoverPill)
+            .flex()
+            .items_center()
+            .font_family(MONO)
+            .text_size(9.5)
+            .text_color(t.dim)
+            .child(newSpaceKey)
+        )
       );
     root.child(
-      row("drawer-new", onRight, ROW, newEdge, newBody, t)
+      row("drawer-new", onRight, ROW, newEdge, newBody, t, { expanded, depth, well: true })
         .tooltip(newSpaceKey ? `New space (${newSpaceKey})` : "New space")
         .on_click(() => run("space.new"))
     );
@@ -676,7 +684,8 @@ export default class ClaudeDrawer extends View {
         "Spaces",
         div().text_size(9.5).text_color(t.dim).child(String(spaceList.length)),
         onRight,
-        t
+        t,
+        { expanded, depth }
       )
     );
 
@@ -817,7 +826,7 @@ export default class ClaudeDrawer extends View {
             .child(div().text_size(9.5).text_color(t.dim).child(`/${agentList.length}`))
         : div().text_size(9.5).text_color(t.dim).child(String(agentList.length));
 
-    root.child(sectionLabel("drawer-agents-label", "Agents", agentsMeta, onRight, t));
+    root.child(sectionLabel("drawer-agents-label", "Agents", agentsMeta, onRight, t, { expanded, depth }));
 
     if (agentList.length === 0) {
       root.child(
@@ -980,7 +989,7 @@ export default class ClaudeDrawer extends View {
     }
 
     // 4. 底部对称分割线 + 设置栏
-    root.child(dividerRow("drawer-divider", onRight, t));
+    root.child(dividerRow("drawer-divider", onRight, t, depth));
     const footerEdge = tile(
       svg("mods/workspace-chrome/settings.svg").size(14).text_color(t.dim),
       {},
@@ -1049,6 +1058,21 @@ export default class ClaudeDrawer extends View {
     }
     if (pinned) {
       return div().id("claude-drawer-clip").size_full().overflow_hidden().child(root);
+    }
+    if (expanded && !ghost) {
+      root.child(
+        div()
+          .absolute()
+          .top(0)
+          .bottom(0)
+          .when(!onRight, (el) => el.right(3))
+          .when(onRight, (el) => el.left(3))
+          .w(3)
+          .flex()
+          .items_center()
+          .justify_center()
+          .child(div().w(2).h(26).rounded_full().bg(withAlpha(t.foreground, "20")))
+      );
     }
     return root;
   }

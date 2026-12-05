@@ -12,8 +12,8 @@
   "preview": "layouts/claude.svg",
   "titlebar": "none",
   "traffic_lights": [
-    12,
-    16
+    14,
+    13
   ],
   "background": "canvas",
   "ui_font": "Allo",
@@ -60,7 +60,7 @@
           "id": "tabs",
           "type": "block",
           "size": {
-            "px": 42
+            "px": 38
           },
           "window_drag": true,
           "content": {
@@ -71,10 +71,10 @@
           "id": "work-body",
           "type": "row",
           "padding": [
-            10,
-            14
+            6,
+            10
           ],
-          "gap": 12,
+          "gap": 8,
           "floating": [
             {
               "id": "claude-drawer",
@@ -99,60 +99,42 @@
               "id": "drawer-gutter",
               "type": "column",
               "size": {
-                "px": 50
+                "px": 46
               },
               "resizable": false,
               "children": []
             },
             {
-              "id": "main-rim",
-              "type": "column",
-              "radius": 17,
-              "padding": [
-                1,
-                1
-              ],
-              "background": "border",
-              "shadow": "md",
-              "resizable": false,
-              "children": [
-                {
-                  "id": "main",
-                  "type": "block",
-                  "radius": 16,
-                  "padding": [
-                    3,
-                    3
-                  ],
-                  "background": "chrome",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 8,
-                      "radius": 13,
-                      "background": "background",
-                      "lone": true,
-                      "veil": 0.14,
-                      "border": {
-                        "width": 1,
-                        "color": "border"
-                      },
-                      "focus": {
-                        "width": 1,
-                        "color": "input"
-                      },
-                      "header": {
-                        "content": {
-                          "mod": "claude-pane"
-                        },
-                        "height": 34,
-                        "position": "top",
-                        "reveal": "always"
-                      }
-                    }
+              "id": "main",
+              "type": "block",
+              "radius": 12,
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 8,
+                  "radius": 12,
+                  "background": "background",
+                  "lone": true,
+                  "veil": 0.14,
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "shadow": "sm",
+                  "header": {
+                    "content": {
+                      "mod": "claude-pane"
+                    },
+                    "height": 34,
+                    "position": "top",
+                    "reveal": "always"
                   }
                 }
-              ]
+              }
             },
             {
               "id": "panel",
@@ -205,7 +187,7 @@
           "id": "status",
           "type": "block",
           "size": {
-            "px": 26
+            "px": 28
           },
           "content": {
             "mod": "zero-status"

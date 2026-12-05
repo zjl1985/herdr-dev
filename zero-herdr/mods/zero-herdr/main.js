@@ -712,20 +712,14 @@ export default class ZeroHerdr extends View {
       .when(pulse && motionOn(), el => el.loop('opacity', { from: 0.35, to: 1, period: 1600 }));
     const icon = (name, size = 14, color = p.muted) => svg('mods/zero-ui/icons/' + name + '.svg').size(size).flex_none().text_color(color);
     const grad = (a, b) => gradientLayer(a, b, 180);
-    // 3px machined double-bezel floating panel housing (Square AI / studio hardware craft)
-    const slab = (id, inner) => div().id(id + '-slab').w_full().flex_none().p(3).rounded(16)
-      .bg(material.trayBg ?? material.well)
-      .border(1).border_color(material.outerRim)
-      .when(glass, el => el.shadow_sm())
-      .when(!glass, el => el.shadow_md())
+    // Single crisp floating panel shell (no double-bezel wireframe clutter, pure GPUI quads)
+    const slab = (id, inner) => div().id(id + '-slab').w_full().flex_none().rounded(12)
+      .when(!glass, el => el.shadow_sm())
       .child(inner);
-    const card = id => {
-      const fill = grad(material.glassSheenTop ?? material.faceTop, material.glassSheenBottom ?? material.faceBottom);
-      return v_flex().id(id).w_full().flex_none().relative().overflow_hidden().p(14).gap(12).rounded(13)
+    const card = id =>
+      v_flex().id(id).w_full().flex_none().relative().overflow_hidden().p(14).gap(12).rounded(12)
         .bg(material.panelBase ?? material.top)
-        .border(1).border_color(material.innerRim)
-        .when(Boolean(fill), el => el.child(fill));
-    };
+        .border(1).border_color(material.outerRim);
     const heading = (name, right = null) => h_flex().w_full().items_center().gap(7)
       .child(txt(name, 12).font_weight(500)).child(div().flex_1())
       .when(Boolean(right), el => el.child(right));
@@ -1198,7 +1192,7 @@ export default class ZeroHerdr extends View {
     return panelMotion(v_flex().id('zero-herdr-root').size_full().font_family(UI)
       // Reserve generous shadow gutter inside the scroll viewport so 3D slabs
       // cast full unclipped shadows on all sides.
-      .child(v_flex().id('zero-herdr-body').w_full().flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(18).gap(14)
+      .child(v_flex().id('zero-herdr-body').w_full().flex_1().min_h(0).overflow_y_scrollbar().px(1).pb(8).gap(8)
         .child(slab('session', session))
         .when(hasContext || hasQuota || m.quotaStale, el => el.child(slab('metrics', metrics)))
         .when(m.isKiro, el => el.child(slab('kiro-credits', creditCard)))
