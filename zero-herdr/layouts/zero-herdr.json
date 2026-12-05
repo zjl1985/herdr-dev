@@ -15,7 +15,7 @@
     12,
     16
   ],
-  "background": "chrome",
+  "background": "canvas",
   "ui_font": "Allo",
   "terminal_opacity": 0,
   "terminal_padding": [
@@ -105,37 +105,54 @@
               "children": []
             },
             {
-              "id": "main",
-              "type": "block",
-              "radius": 12,
-              "shadow": "lg",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "gap": 12,
-                  "radius": 12,
-                  "background": "background",
-                  "lone": true,
-                  "veil": 0.14,
-                  "border": {
-                    "width": 0.5,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 0.5,
-                    "color": "input"
-                  },
-                  "shadow": "lg",
-                  "header": {
-                    "content": {
-                      "mod": "claude-pane"
-                    },
-                    "height": 32,
-                    "position": "top",
-                    "reveal": "always"
+              "id": "main-rim",
+              "type": "column",
+              "radius": 17,
+              "padding": [
+                1,
+                1
+              ],
+              "background": "border",
+              "shadow": "md",
+              "resizable": false,
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "radius": 16,
+                  "padding": [
+                    3,
+                    3
+                  ],
+                  "background": "chrome",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 8,
+                      "radius": 13,
+                      "background": "background",
+                      "lone": true,
+                      "veil": 0.14,
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "input"
+                      },
+                      "header": {
+                        "content": {
+                          "mod": "claude-pane"
+                        },
+                        "height": 34,
+                        "position": "top",
+                        "reveal": "always"
+                      }
+                    }
                   }
                 }
-              }
+              ]
             },
             {
               "id": "panel",

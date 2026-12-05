@@ -41,12 +41,20 @@ export function cardMaterial(p, { glass = false } = {}) {
     : (p.idle ?? p.muted);
   const edge = mix(top, p.line, dark ? .65 : .3);
   const wellEdge = mix(well, p.line, .25);
-  // Retina 0.5px pure-alpha hairline & subtle directional shading tokens
-  // (follows Make Interfaces Feel Better: white/8% in dark, black/8% in light).
-  const outerRim = dark ? alpha('#ffffff', '16') : alpha('#000000', '12');
+  // Machined 3px double-bezel housing + inner floating satin-obsidian card tokens
+  const outerRim = dark ? alpha('#ffffff', '1a') : alpha('#000000', '16');
+  const trayBg = dark
+    ? mix(solidInset ?? base, '#000000', .22)
+    : mix(solidInset ?? base, '#000000', .05);
+  const innerRim = dark ? alpha('#ffffff', '2e') : alpha('#ffffff', 'f0');
+  const panelBase = dark
+    ? mix(base, solidInset ?? '#000000', highContrastSurface ? .28 : .08)
+    : base;
+  const glassSheenTop = dark ? alpha('#ffffff', '14') : alpha('#ffffff', '78');
+  const glassSheenBottom = dark ? alpha('#000000', '1a') : alpha('#000000', '08');
   const faceTop = dark ? mix(top, p.text, .04) : '#ffffff';
   const faceBottom = dark ? mix(top, '#000000', .07) : mix(top, '#bfb7a9', .1);
-  const faceSheen = dark ? alpha('#ffffff', '1e') : '#ffffff';
+  const faceSheen = dark ? alpha('#ffffff', '44') : '#ffffff';
   const wellTop = dark ? mix(well, '#000000', .18) : mix(well, '#7c7468', .08);
   const wellBottom = dark ? mix(well, p.text, .02) : mix(well, '#ffffff', .35);
   const wellTopRim = dark ? alpha('#000000', '55') : alpha('#000000', '14');
@@ -68,14 +76,21 @@ export function cardMaterial(p, { glass = false } = {}) {
   const flapBg = dark ? alpha('#000000', '2c') : alpha('#000000', '0a');
   const flapCrease = dark ? alpha('#000000', '44') : alpha('#000000', '12');
   if (glass) {
-    const frostFace = dark ? mix(top, p.text, .12) : mix(top, '#ffffff', .35);
+    // Deep single-pass frosted obsidian glass (~76% dark / ~80% light) inside carved glass tray
+    const frostFace = dark ? mix(top, p.text, .04) : mix(top, '#ffffff', .35);
+    const glassBase = dark ? mix(base, '#000000', .12) : frostFace;
     return {
-      top: alpha(frostFace, dark ? '4c' : '64'),
+      top: alpha(frostFace, dark ? 'be' : 'c8'),
+      trayBg: dark ? alpha('#000000', '48') : alpha('#000000', '12'),
+      panelBase: alpha(glassBase, dark ? 'c2' : 'cc'),
       edge: dark ? alpha(p.text, '28') : alpha('#ffffff', '88'),
-      outerRim: dark ? alpha('#000000', '55') : alpha('#000000', '16'),
+      outerRim: dark ? alpha('#ffffff', '24') : alpha('#000000', '16'),
+      innerRim: dark ? alpha('#ffffff', '3a') : alpha('#ffffff', 'e8'),
+      glassSheenTop: dark ? alpha('#ffffff', '18') : alpha('#ffffff', '88'),
+      glassSheenBottom: dark ? alpha('#000000', '1c') : alpha('#000000', '08'),
       faceTop: alpha(dark ? mix(top, p.text, .16) : '#ffffff', dark ? '56' : '76'),
       faceBottom: alpha(frostFace, dark ? '44' : '58'),
-      faceSheen: dark ? alpha('#ffffff', '2c') : alpha('#ffffff', 'cc'),
+      faceSheen: dark ? alpha('#ffffff', '56') : alpha('#ffffff', 'f4'),
       well: alpha(well, dark ? '58' : '44'),
       wellEdge: dark ? alpha(p.text, '18') : alpha(p.line, '55'),
       wellTop: alpha(dark ? '#000000' : well, dark ? '52' : '4a'),
@@ -101,8 +116,13 @@ export function cardMaterial(p, { glass = false } = {}) {
   }
   return {
     top,
+    trayBg,
+    panelBase,
     edge,
     outerRim,
+    innerRim,
+    glassSheenTop,
+    glassSheenBottom,
     faceTop,
     faceBottom,
     faceSheen,

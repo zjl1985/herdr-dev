@@ -20,7 +20,7 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
-function button(t, id, name, tip, command, args, danger = false) {
+function button(t, d, id, name, tip, command, args, danger = false) {
   return div()
     .id(id)
     .size(24)
@@ -28,17 +28,17 @@ function button(t, id, name, tip, command, args, danger = false) {
     .flex()
     .items_center()
     .justify_center()
-    .rounded(6)
+    .rounded_full()
     .cursor_pointer()
-    .text_color(t.muted)
-    .hover((s) => s.bg(danger ? t.blocked + "1f" : t.hover).text_color(danger ? t.blocked : t.foreground))
+    .text_color(t.dim)
+    .hover((s) => s.bg(danger ? t.blocked + "22" : d.hoverPill).text_color(danger ? t.blocked : t.foreground))
     .tooltip(tip)
     .on_mouse_down("left", (_e, cx) => {
       cx.stop_propagation();
       run(command, args);
     })
     .on_click((_e, cx) => cx.stop_propagation())
-    .child(svg(`mods/zero-ui/icons/${name}.svg`).size(14));
+    .child(svg(`mods/zero-ui/icons/${name}.svg`).size(13.5));
 }
 
 export default class ClaudePane extends View {
@@ -100,21 +100,18 @@ export default class ClaudePane extends View {
       .overflow_hidden()
       .size_full()
       .pl(14)
-      .pr(8)
+      .pr(9)
       .gap(8)
       .items_center()
-      .bg(glass ? glassBg(t.foreground, "08", true) : t.background)
-      .border_t(0.5)
-      .border_color(d.paneTopSheen)
-      .rounded_t(11.5)
+      .bg(glass ? "#00000000" : t.background)
+      .rounded_t(12.5)
       .font_family(UI)
       .text_size(12)
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(sheen), (el) => el.child(sheen))
-      .child(div().absolute().bottom(0).left(14).right(14).h(0.5).bg(glass ? withAlpha(t.foreground, "14") : withAlpha(t.border, d.dark ? "66" : "88")))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).font_family(MONO).text_size(10.5).tooltip(p.cwd ?? "").child(folder(p.cwd)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).font_family(MONO).text_size(10.5).tooltip(p.cwd ?? "").child(folder(p.cwd)))
       .when(st === "working", (el) =>
         el.child(this.dotLoader ?? svg("mods/zero-ui/icons/spinner.svg").size(12).flex_none().text_color(t.working).when(motionEnabled, s => s.spin(900)))
       )
@@ -128,17 +125,23 @@ export default class ClaudePane extends View {
       .child(
         h_flex()
           .flex_none()
+          .h(24)
+          .px(3)
           .gap(1)
           .items_center()
-          .child(button(t, `cp-r-${pane}`, "split-right", "Split right", "pane.split", { direction: "right", pane }))
-          .child(button(t, `cp-d-${pane}`, "split-down", "Split down", "pane.split", { direction: "down", pane }))
+          .rounded_full()
+          .bg(d.dockTrackBg)
+          .border(0.5)
+          .border_color(d.dockTrackBorder)
+          .child(button(t, d, `cp-r-${pane}`, "split-right", "Split right", "pane.split", { direction: "right", pane }))
+          .child(button(t, d, `cp-d-${pane}`, "split-down", "Split down", "pane.split", { direction: "down", pane }))
           .when(siblings > 1 || p.zoomed, (el) =>
             el.child(
-              button(t, `cp-z-${pane}`, p.zoomed ? "unzoom" : "zoom", p.zoomed ? "Show all" : "Zoom", "pane.zoom", { pane })
+              button(t, d, `cp-z-${pane}`, p.zoomed ? "unzoom" : "zoom", p.zoomed ? "Show all" : "Zoom", "pane.zoom", { pane })
             )
           )
-          .child(div().w(1).h(12).mx(3).bg(t.border))
-          .child(button(t, `cp-x-${pane}`, "close", "Close", "pane.close", { pane }, true))
+          .child(div().w(0.5).h(10).mx(2).bg(withAlpha(t.foreground, "1a")))
+          .child(button(t, d, `cp-x-${pane}`, "close", "Close", "pane.close", { pane }, true))
       );
   }
 }

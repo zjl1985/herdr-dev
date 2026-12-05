@@ -63,5 +63,6 @@ test('glass mode returns translucent surfaces with specular rim while keeping id
   };
   const gl = cardMaterial(light, { glass: true });
   assert.equal(gl.top.length, 9);
-  assert.ok(gl.top.endsWith('64'));
+  assert.ok(gl.top.endsWith('c8'));
+  assert.equal(gl.innerRim.length, 9);
 });

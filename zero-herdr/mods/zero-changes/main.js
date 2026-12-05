@@ -2,7 +2,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, layout } from "herdr";
 import { UI } from "./zero-tokens.js";
-import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, panelClosing, panelMotion, trackPanelReveal, withAlpha } from "./zero-kit.js";
+import { closePanelSmooth, depthTokens, glassBg, glassOn, gradientLayer, panelBezelFrame, panelClosing, panelMotion, trackPanelReveal, withAlpha } from "./zero-kit.js";
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -318,11 +318,13 @@ export default class Changes extends View {
     const glass = glassOn();
     const d = depthTokens(t, { glass });
     const headerSheen = gradientLayer(d.paneHeaderTop, d.paneHeaderBottom);
-    return panelMotion(v_flex().id("changes").size_full().min_h(0).rounded(12).overflow_hidden().bg(glass ? glassBg(t.surface, "64", true) : t.background).border(0.5).border_color(d.cardBorder).when(!glass, el => el.shadow_lg()).text_color(t.foreground).font_family(UI).text_size(13).track_focus(this.handle)
+    const panelInner = v_flex().id("changes").relative().size_full().min_h(0).rounded(13).overflow_hidden()
+      .bg(d.panelBg).border(1).border_color(d.panelInnerRim)
+      .text_color(t.foreground).font_family(UI).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
       })
-      .child(h_flex().relative().overflow_hidden().h(40).flex_none().px(14).gap(8).items_center().bg(glass ? glassBg(t.foreground, "08", true) : t.background).border_b(0.5).border_color(glass ? withAlpha(t.foreground, "14") : withAlpha(t.border, d.dark ? "66" : "88"))
+      .child(h_flex().relative().overflow_hidden().h(40).flex_none().px(14).gap(8).items_center().bg(glass ? "#00000000" : t.background)
         .when(Boolean(headerSheen), el => el.child(headerSheen))
         .child(div().font_semibold().child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
@@ -354,6 +356,7 @@ export default class Changes extends View {
       .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(0.5).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).bg(glass ? glassBg(t.canvas, "44", true) : t.canvas).border(0.5).border_color(this.typing ? t.accent : d.wellBorder).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : d.keycapBg).border(0.5).border_color(enabled ? t.solid : d.keycapBorder).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer().shadow_xs()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit"))), { settled, closing });
+        .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : d.keycapBg).border(0.5).border_color(enabled ? t.solid : d.keycapBorder).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer().shadow_xs()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
+    return panelMotion(panelBezelFrame("changes-frame", panelInner, d, { radius: 16, glass }), { settled, closing });
   }
 }

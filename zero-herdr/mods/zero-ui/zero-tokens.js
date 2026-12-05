@@ -27,11 +27,12 @@ export const T = {
     inGroup: 7,
     inline: 5,
   },
-  /** Radii: outer shell 12, inner banner 8, controls & menu items 6, dots full. */
+  /** Radii: outer shell 14, inner banner 10, controls & menu items 8, capsules full. */
   radius: {
-    outer: 12,
-    banner: 8,
-    control: 6,
+    outer: 14,
+    banner: 10,
+    control: 8,
+    capsule: 9999,
   },
   /** Motion (ms). Only opacity/width/height/left/top transition natively;
    *  hover color changes are instant. Loop periods match the plan: banner

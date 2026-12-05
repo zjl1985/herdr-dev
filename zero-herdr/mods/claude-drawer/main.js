@@ -151,7 +151,7 @@ function iconBtn(id, iconPath, t, onClick) {
   return div()
     .id(id)
     .size(24)
-    .rounded(6)
+    .rounded_full()
     .flex_none()
     .flex()
     .items_center()
@@ -174,6 +174,7 @@ function row(
   t,
   { interactive = true, selected = false, expanded = false, rail = false, depth = null, glass = false } = {}
 ) {
+  const lifted = selected && expanded;
   const edgeSlot = div()
     .w(EDGE - 8)
     .h_full()
@@ -182,7 +183,7 @@ function row(
     .flex()
     .items_center()
     .justify_center()
-    .when(rail, (slot) =>
+    .when(rail && !lifted, (slot) =>
       slot.child(
         div()
           .absolute()
@@ -206,7 +207,6 @@ function row(
     .pr(10)
     .child(bodyEl);
 
-  const lifted = selected && expanded;
   const pillFill = lifted && depth ? gradientLayer(depth.pillTop, depth.pillBottom) : null;
   let r = h_flex()
     .id(id)
@@ -215,40 +215,49 @@ function row(
     .h(height)
     .flex_none()
     .items_center()
-    .rounded(8)
-    .when(onRight, (s) => s.ml(6).mr(4))
-    .when(!onRight, (s) => s.ml(4).mr(6))
+    .rounded_full()
+    .when(!lifted && onRight, (s) => s.ml(6).mr(4))
+    .when(!lifted && !onRight, (s) => s.ml(4).mr(6))
     .when(lifted, (s) =>
       s
+        .w_full()
         .bg(depth?.pillBg ?? t.selected)
-        .border(0.5)
+        .border(1)
         .border_color(depth?.pillBorder ?? t.border)
-        .when(!glass, (el) => el.shadow_sm())
         .when(Boolean(pillFill), (el) => el.child(pillFill))
     );
 
   if (interactive) {
-    r = r.cursor_pointer().hover((s) => s.bg(lifted ? (depth?.pillBg ?? t.selected) : t.hover));
+    r = r.cursor_pointer().hover((s) => s.bg(lifted ? (depth?.pillBg ?? t.selected) : (depth?.hoverPill ?? t.hover)));
   }
-  return onRight ? r.child(bodySlot).child(edgeSlot) : r.child(edgeSlot).child(bodySlot);
+  const inner = onRight ? r.child(bodySlot).child(edgeSlot) : r.child(edgeSlot).child(bodySlot);
+  if (!lifted) return inner;
+  return div()
+    .id(`${id}-wrap`)
+    .flex_none()
+    .rounded_full()
+    .border(0.5)
+    .border_color(depth?.pillOuterRing ?? "#00000048")
+    .when(!glass, (el) => el.shadow_sm())
+    .when(onRight, (s) => s.ml(6).mr(4))
+    .when(!onRight, (s) => s.ml(4).mr(6))
+    .child(inner);
 }
 
 function tile(content, { active = false, depth = null, glass = false } = {}, t) {
-  const fill = active && depth ? gradientLayer(depth.pillTop, depth.pillBottom) : null;
   return div()
     .relative()
     .size(TILE)
-    .rounded(7)
+    .rounded_full()
     .flex()
     .items_center()
     .justify_center()
     .when(active, (d) =>
       d
         .bg(depth?.pillBg ?? t.selected)
-        .border(0.5)
+        .border(0.75)
         .border_color(depth?.pillBorder ?? t.border)
-        .when(!glass, (el) => el.shadow_sm())
-        .when(Boolean(fill), (el) => el.child(div().absolute().inset_0().rounded(6.5).overflow_hidden().child(fill)))
+        .when(!glass, (el) => el.shadow_xs())
     )
     .child(content);
 }
@@ -554,7 +563,9 @@ export default class ClaudeDrawer extends View {
       // the floating drawer keeps the 268px design width.
       .when(pinned, (r) => r.w_full().h_full().flex_none().overflow_y_scrollbar())
       .when(!pinned, (r) => r.w(SIDEBAR_W))
-      .when(!pinned && !ghost && glass, (r) => r.bg(t.popover ?? t.surface).rounded(10))
+      .when(!pinned && !ghost && glass, (r) =>
+        r.bg(depth.panelBg).rounded(14).border(0.75).border_color(depth.panelInnerRim)
+      )
       .relative()
       .pt(topPad)
       .pb(5)
@@ -569,15 +580,15 @@ export default class ClaudeDrawer extends View {
     // 1. 顶部：猫咪徽记 + 品牌标题 + 搜索 / 侧栏切换
     const brandEdge = div()
       .size(TILE)
-      .rounded(7)
-      .bg(withAlpha(t.accent, "16"))
-      .border(0.5)
-      .border_color(withAlpha(t.accent, "38"))
+      .rounded_full()
+      .bg(withAlpha(t.accent, "1a"))
+      .border(0.75)
+      .border_color(withAlpha(t.accent, "44"))
       .when(!glass, (el) => el.shadow_xs())
       .flex()
       .items_center()
       .justify_center()
-      .child(image(CAT_LOGO).w(20).h(20).flex_none());
+      .child(image(CAT_LOGO).w(19).h(19).flex_none());
 
     const brandBody = h_flex()
       .w_full()
@@ -630,21 +641,19 @@ export default class ClaudeDrawer extends View {
       );
     root.child(row("drawer-header", onRight, 34, brandEdge, brandBody, t, { interactive: false }));
 
-    // 新建空间：精致 0.5px 微立体方圆键帽
-    const newFill = gradientLayer(depth.keycapTop, depth.keycapBottom);
+    // 新建空间：精致圆形玻璃键帽
     const newEdge = div()
       .relative()
       .overflow_hidden()
       .size(TILE)
-      .rounded(7)
+      .rounded_full()
       .bg(depth.keycapBg)
-      .border(0.5)
+      .border(0.75)
       .border_color(depth.keycapBorder)
       .when(!glass, (el) => el.shadow_xs())
       .flex()
       .items_center()
       .justify_center()
-      .when(Boolean(newFill), (el) => el.child(newFill))
       .child(svg("mods/workspace-chrome/plus.svg").size(13).text_color(t.muted));
     const newBody = h_flex()
       .w_full()
