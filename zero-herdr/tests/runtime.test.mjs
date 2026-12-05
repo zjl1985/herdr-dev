@@ -25,9 +25,9 @@ function panel() {
   const el = new Proxy({}, { get: (_, key) => key === 'when' ? (b, yes, no) => { if (b) yes(el); else if (no) no(el); return el; } : key === 'child' ? (...values) => { children.push(...values); return el; } : () => el });
   const sharedMap = new Map();
   const context = load('mods/zero-herdr/main.js', {
-    ...data, cardMaterial, readKiroAccountUsage, DotLoaderView: class {}, StatusCapsuleView: class {}, hc: async () => { throw Error('No terminal'); }, View: class {}, PathBuilder: {}, Date, console, div: () => el, svg: () => el, image: () => el, h_flex: () => el, v_flex: () => el,
+    ...data, cardMaterial, readKiroAccountUsage, renderStatusRail: () => el, DotLoaderView: class {}, StatusCapsuleView: class {}, hc: async () => { throw Error('No terminal'); }, View: class {}, PathBuilder: {}, Date, console, div: () => el, svg: () => el, image: () => el, h_flex: () => el, v_flex: () => el,
     spaces: () => [space], agents: () => [agent()], panes: () => [{ pane: current.address, cwd: current.cwd }], focused: () => ({ pane: current.address }),
-    layout: () => ({ id: 'zero-herdr', hidden: false }), appHome: () => '/tmp', home: () => '/home', settings: () => ({ zoom: 1 }),
+    layout: () => ({ id: 'zero-herdr', hidden: false }), viewProps: () => null, appHome: () => '/tmp', home: () => '/home', settings: () => ({ zoom: 1 }),
     invalidateSwitch: () => {}, noteCodexData: () => { confirmations++; return true; }, switchState: () => null, closeOverlay: () => {},
     shared: (k) => sharedMap.get(k) ?? null, setShared: (k, v) => sharedMap.set(k, v), PICKER_KEY: 'picker', SWITCH_KEY: 'switch', CODEX_SPEED_KEY: 'codex-speed',
     palette: () => ({}), programIcon: () => null, motionOn: () => false, glassOn: () => false, withAlpha: (c) => c, statusInfo: () => ({ key: 'idle', label: 'Idle' }),
@@ -36,7 +36,10 @@ function panel() {
     T: { type: {}, space: {}, radius: {}, hit: {}, icon: {}, duration: {} }, UI: '', MONO: '',
     exec: async () => { calls++; return { stdout: JSON.stringify({ model: 'test', effort: 'high', serviceTier: 'priority', models: [{ id: 'test', name: 'Test', efforts: ['high'], serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }] }], title: current.address }) }; },
   }, 'globalThis.Panel = ZeroHerdr;');
-  const view = Object.assign(new context.Panel(), { channels: {}, busy: {}, seq: {}, lastRender: Date.now(), tasks: [] });
+  const view = Object.assign(new context.Panel(), {
+    compact: false, readings: { channels: {}, busy: {}, seq: {} }, lastRender: Date.now(), tasks: [],
+  });
+  view.readings.presenter = view;
   const cx = { notify() {}, spawn(fn) { return fn(cx); } };
   return { view, context, cx, children, sharedMap, read: () => view.readCodex(space, agent(), { cwd: current.cwd }, cx), switchTo: v => { current = { ...current, ...v }; }, calls: () => calls, confirmations: () => confirmations };
 }
@@ -70,6 +73,58 @@ test('render with model and reasoning data succeeds and shell focus clears data 
   p.switchTo({ app: 'shell', address: 'B', cwd: '/b' });
   assert.equal(p.view.model().codex, null);
 });
+test('opening directly in the compact view reads usage and hands the same data to the expanded panel', async () => {
+  const p = panel();
+  let hidden = true;
+  let rendered;
+  p.context.layout = () => ({ id: 'zero-herdr', hidden });
+  p.context.localStorage = { getItem: () => null };
+  p.context.renderStatusRail = model => { rendered = model; };
+  const response = deferred();
+  let reads = 0;
+  p.context.exec = (cmd) => {
+    if (cmd === 'git') return Promise.resolve({ code: 0, stdout: '' });
+    reads++;
+    return response.promise;
+  };
+  const pending = [];
+  const cx = { ...p.cx, spawn(fn) { pending.push(fn(cx)); } };
+  const setup = { timer: { every() {} }, spawn() {} };
+  const compact = new p.context.Panel();
+  compact.init({ compact: true }, setup);
+  compact.render(cx);
+  assert.equal(rendered.context, null);
+  assert.equal(reads, 1);
+
+  const expanded = new p.context.Panel();
+  expanded.init({}, setup);
+  hidden = false;
+  expanded.render(cx);
+  assert.equal(reads, 1);
+  response.resolve({ code: 0, stdout: JSON.stringify({
+    context: { percent: 44 }, fiveHour: { left: 72 }, weekly: { left: 65 },
+  }) });
+  await Promise.all(pending);
+  assert.equal(expanded.model().context.percent, 44);
+  assert.equal(expanded.model().fiveHour, 72);
+
+  hidden = true;
+  compact.render(cx);
+  assert.equal(rendered.weekly, 65);
+  p.switchTo({ address: 'B', cwd: '/b' });
+  compact.render(cx);
+  assert.equal(rendered.context, null);
+  assert.equal(rendered.weekly, null);
+  await Promise.all(pending);
+});
+test('compact usage shows reported windows and preserves zero readings', () => {
+  const context = load('mods/zero-herdr/status-rail.js', data, 'globalThis.meters = metersFor;');
+  const colors = { accent: 'accent', blocked: 'blocked', done: 'done', track: 'track' };
+  const readings = (model) => Array.from(context.meters({ adapter: 'codex', ...model }, colors), meter => [meter.id, meter.reading]);
+  assert.deepEqual(readings({ context: { percent: 25 }, weekly: 74 }), [['context', '25%'], ['7d', '74%']]);
+  assert.deepEqual(readings({ context: { percent: 0 }, fiveHour: 0, weekly: 100 }), [['context', '0%'], ['5h', '0%'], ['7d', '100%']]);
+  assert.deepEqual(readings({}), [['context', '—'], ['quota', '—']]);
+});
 test('Kimi and Antigravity show reset timelines beside unchanged quota values', async () => {
   const now = Date.now();
   const fiveHourReset = Math.floor((now + 2 * 60 * 60 * 1000) / 1000);
@@ -89,7 +144,7 @@ test('Kimi and Antigravity show reset timelines beside unchanged quota values', 
   assert.ok(!p.children.includes('Weekly left'));
 
   p.switchTo({ app: 'kimi-code' });
-  p.view.limits = { data: quotas, readAt: now, account: { credential: 'test' } };
+  p.view.readings.limits = { data: quotas, readAt: now, account: { credential: 'test' } };
   p.view.setChannel('usage', { state: 'ready', data: { percent: 42 }, observedAt: now });
   assert.equal(p.view.model().fiveHour, 80);
   assert.equal(p.view.model().fiveHourReset, fiveHourReset);

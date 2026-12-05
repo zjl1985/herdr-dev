@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { agents, layout, theme } from "herdr";
+import { agents, layout, run, theme } from "herdr";
 import { depthTokens, glassOn, openPanelSmooth } from "./zero-kit.js";
 
 function findNode(node, id) {
@@ -13,8 +13,28 @@ function findNode(node, id) {
 }
 
 export default class ZeroHerdrToggle extends View {
-  render() {
-    const panel = findNode(layout(), "zero-herdr");
+  syncRail(cx) {
+    if (this.railSync) return;
+    this.railSync = true;
+    cx.timer.after(0, () => {
+      this.railSync = false;
+      const tree = layout();
+      const panel = findNode(tree, "zero-herdr");
+      const rail = findNode(tree, "status-rail");
+      if (!panel || !rail || Boolean(panel.hidden) !== Boolean(rail.hidden)) return;
+      if (panel.hidden) openPanelSmooth("status-rail");
+      else run("layout.hide", { id: "status-rail" });
+    });
+  }
+
+  render(cx) {
+    const tree = layout();
+    const panel = findNode(tree, "zero-herdr");
+    const rail = findNode(tree, "status-rail");
+    if (panel && rail) {
+      if (Boolean(panel.hidden) === Boolean(rail.hidden)) this.syncRail(cx);
+      return div();
+    }
     if (!panel || !panel.hidden) return div();
 
     const t = theme();

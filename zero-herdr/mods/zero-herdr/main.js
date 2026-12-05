@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, run, settings, shared, setShared, spaces, theme } from "herdr";
+import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props as viewProps, run, settings, shared, setShared, spaces, theme } from "herdr";
 // C11: Z no longer calls setAgentOrder — the drawer owns traversal order.
-import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, normalizeServiceTier, parseCodexTerminalState, parseGitStatus, parseKimiUsage, quotaPace, speedOptionsForModel, speedProfile, taskTitle, cleanTitle } from "./data.js";
+import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, normalizeServiceTier, parseCodexTerminalState, parseGitStatus, parseKimiUsage, quotaPace, speedOptionsForModel, speedProfile, taskTitle, cleanTitle, usagePercent } from "./data.js";
 import { T, UI, MONO } from "./zero-tokens.js";
 import { palette, statusInfo } from "./zero-theme.js";
 import { closePanelSmooth, glassOn, gradientLayer, motionOn, openPanelSmooth, panelClosing, panelMotion, programIcon, trackPanelReveal, withAlpha } from "./zero-kit.js";
@@ -11,14 +11,27 @@ import { PICK_KEY, SWITCH_KEY, PICKER_KEY, CODEX_SPEED_KEY } from "./switch-shar
 import { cardMaterial } from "./material.js";
 import { readKiroAccountUsage } from "./kiro-usage.js";
 import { DotLoaderView } from "./dot-loader.js";
+import { renderStatusRail } from "./status-rail.js";
 
-// C10: a hidden panel stops reading — render() stamps lastRender, and every
-// timer skips work once the panel has not rendered for this long.
+// Resume immediately after a view has been out of use for this long.
 const HIDDEN_AFTER = 60_000;
 // C08/C09: cached quota data older than this renders as stale, not fresh.
 const STALE_AFTER = 10 * 60_000;
 
 const SESSION_ADAPTERS = ["codex", "kiro", "antigravity", "kimi-code"];
+let sessionReadings = null;
+
+function createReadings() {
+  const readings = { channels: {}, busy: {}, seq: {}, views: 0, limits: null };
+  try {
+    const cached = JSON.parse(localStorage.getItem("kimi.limits") ?? "null");
+    if (cached?.data?.fiveHour?.left != null || cached?.data?.weekly?.left != null) readings.limits = cached;
+    else if (cached?.fiveHour?.left != null || cached?.weekly?.left != null) {
+      readings.limits = { data: cached, readAt: null, account: null };
+    }
+  } catch {}
+  return readings;
+}
 
 // Intl is unavailable in the mod shell; derive a UTC offset label from Date.
 const TZ_LABEL = (() => {
@@ -76,21 +89,23 @@ function classifyChannel(payload) {
 }
 
 export default class ZeroHerdr extends View {
-  init(_props, cx) {
-    // Per-channel read state (C08): state/data/observedAt/message.
-    this.channels = {};
-    this.busy = {};
-    this.seq = {};
+  init(props, cx) {
+    this.compact = Boolean(viewProps()?.compact ?? props?.compact);
+    // Both presentations share the current target, cache and in-flight locks.
+    this.readings = sessionReadings ??= createReadings();
+    this.readings.views += 1;
     this.lastRender = Date.now();
+    this.tasks = [];
+    this.every(cx, 3000, (cx) => this.refreshSession(cx));
+    this.every(cx, 60_000, (cx) => this.refreshLimits(cx));
+    if (this.compact) return;
+
     this.pickerOverlay = null;
     this.pickSeq = null;
     this.switchWatchdog = null;
     this.switchRefresh = null;
-    this.sharedSpeedJson = null;
     this.speedTrackWidth = 274;
     this.contextRulerWidth = 274;
-    this.codexLiveOverride = null;
-    this.codexLiveChecked = null;
     this.copied = null;
     this.copyTimer = null;
     this.loaderState = { active: false, status: "idle", visible: true, program: null, sig: null };
@@ -103,31 +118,11 @@ export default class ZeroHerdr extends View {
           return { state, entity: cx.new(DotLoaderView, { state, size: 15, interactive: false }) };
         })
       : [];
-    // C09: Kimi quota cache keeps its account identity and read time.
-    this.limits = null;
-    try {
-      const cached = JSON.parse(localStorage.getItem("kimi.limits") ?? "null");
-      if (cached?.data?.fiveHour?.left != null || cached?.data?.weekly?.left != null) this.limits = cached;
-      else if (cached?.fiveHour?.left != null || cached?.weekly?.left != null) {
-        // Pre-C09 envelope: keep the numbers but mark ownership unknown.
-        this.limits = { data: cached, readAt: null, account: null };
-      }
-    } catch {
-      this.limits = null;
-    }
-
-    this.tasks = [];
-    this.every(cx, 3000, (cx) => this.refreshSession(cx));
     this.every(cx, 5000, (cx) => this.refreshGit(cx));
-    this.every(cx, 60_000, (cx) => this.refreshLimits(cx));
     // Working elapsed ticks at most 1Hz and only while the panel is visible.
     this.every(cx, 1000, (cx) => {
       if (activeTarget().lead?.status === "working") cx.notify();
     });
-
-    this.refreshSession(cx);
-    this.refreshGit(cx);
-    this.refreshLimits(cx);
 
     // E01: the picker mod wakes this loop via run("zero-herdr.pick"); the
     // payload rides shared(PICK_KEY). Only the current target is accepted.
@@ -202,14 +197,14 @@ export default class ZeroHerdr extends View {
       };
     }
     const serialized = JSON.stringify(next);
-    if (serialized === this.sharedSpeedJson) return;
+    if (serialized === this.readings.sharedSpeedJson) return;
     // Avoid triggering global cross-mod re-renders when clearing an already empty key
     // (e.g. switching between Kiro, Antigravity, Kimi, or shell panes).
     if (next === null && shared(CODEX_SPEED_KEY) == null) {
-      this.sharedSpeedJson = serialized;
+      this.readings.sharedSpeedJson = serialized;
       return;
     }
-    this.sharedSpeedJson = serialized;
+    this.readings.sharedSpeedJson = serialized;
     setShared(CODEX_SPEED_KEY, next);
   }
 
@@ -224,7 +219,14 @@ export default class ZeroHerdr extends View {
   visible() {
     const find = (node) => node?.id === "zero-herdr" ? node : (node?.children ?? []).map(find).find(Boolean);
     const panel = find(layout());
-    return Boolean(panel && !panel.hidden);
+    return Boolean(panel && Boolean(panel.hidden) === this.compact);
+  }
+
+  notifyReading(cx) {
+    const presenter = this.readings.presenter;
+    const win = globalThis.window;
+    if (presenter && presenter !== this && win?.refresh) win.refresh();
+    else cx.notify();
   }
 
   copyValue(key, value, cx) {
@@ -256,8 +258,13 @@ export default class ZeroHerdr extends View {
 
   async close(_cx) {
     this.closed = true;
-    invalidateSwitch("状态面板已关闭，切换已取消。");
-    this.syncSharedSpeed(null, null);
+    if (!this.compact) {
+      invalidateSwitch("状态面板已关闭，切换已取消。");
+      this.syncSharedSpeed(null, null);
+    }
+    if (this.readings.presenter === this) this.readings.presenter = null;
+    this.readings.views -= 1;
+    if (!this.readings.views && sessionReadings === this.readings) sessionReadings = null;
     for (const task of [this.switchRefresh, this.switchWatchdog, this.copyTimer, ...this.tasks]) {
       if (task) try { task.cancel(); } catch {}
     }
@@ -278,32 +285,32 @@ export default class ZeroHerdr extends View {
   /** Bump the request counter; only the latest request for a channel may
    *  write, so late responses from A can never overwrite B. */
   seqStart(name) {
-    this.seq[name] = (this.seq[name] ?? 0) + 1;
-    return this.seq[name];
+    this.readings.seq[name] = (this.readings.seq[name] ?? 0) + 1;
+    return this.readings.seq[name];
   }
 
   seqCurrent(name, seq) {
-    return !this.closed && seq === (this.seq[name] ?? 0);
+    return !this.closed && seq === (this.readings.seq[name] ?? 0);
   }
 
   /** Merge a patch into a channel and notify only on a real change (C06). */
   setChannel(name, patch) {
-    const prev = this.channels[name] ?? { state: "idle", data: null, message: null, observedAt: null };
+    const prev = this.readings.channels[name] ?? { state: "idle", data: null, message: null, observedAt: null };
     const next = { ...prev, ...patch };
     const changed =
       next.state !== prev.state ||
       next.message !== prev.message ||
       JSON.stringify(next.data) !== JSON.stringify(prev.data);
-    this.channels[name] = next;
+    this.readings.channels[name] = next;
     return changed;
   }
 
   /** Shared body for one guarded read: in-flight lock, seq check, result
    *  classification. `read` resolves to a bridge payload or throws. */
   async guarded(name, read, { timeoutMs = 6000, cx = null, isCurrent = () => true } = {}) {
-    if (this.busy[name]) return;
+    if (this.readings.busy[name]) return;
     const seq = this.seqStart(name);
-    this.busy[name] = true;
+    this.readings.busy[name] = true;
     let notify = false;
     try {
       const payload = await this.withTimeout(read(), timeoutMs, cx);
@@ -322,8 +329,8 @@ export default class ZeroHerdr extends View {
       const message = error?.name === "TimeoutError" ? "Read timed out" : String(error?.message ?? error);
       notify = this.setChannel(name, { state: "error", message, data: null, observedAt: null });
     } finally {
-      this.busy[name] = false;
-      if (notify) cx.notify();
+      this.readings.busy[name] = false;
+      if (notify) this.notifyReading(cx);
     }
   }
 
@@ -345,7 +352,7 @@ export default class ZeroHerdr extends View {
   }
 
   channel(name) {
-    return this.channels[name] ?? { state: "idle", data: null, message: null, observedAt: null };
+    return this.readings.channels[name] ?? { state: "idle", data: null, message: null, observedAt: null };
   }
 
   /** True when the cached data exists but has passed its freshness window. */
@@ -359,17 +366,17 @@ export default class ZeroHerdr extends View {
   // is busy. Keep its in-flight lock until it settles; never overlap reads.
   syncTarget(target) {
     const identity = targetKey(target);
-    if (identity === this.targetIdentity) return false;
-    this.targetIdentity = identity;
+    if (identity === this.readings.targetIdentity) return false;
+    this.readings.targetIdentity = identity;
     const app = programKey(target.lead);
-    this.adapter = SESSION_ADAPTERS.includes(app) ? app : null;
+    this.readings.adapter = SESSION_ADAPTERS.includes(app) ? app : null;
     for (const name of ["codex", "kiro", "agy", "usage"]) {
       this.seqStart(name);
       this.setChannel(name, { state: "idle", data: null, message: null, observedAt: null });
     }
-    this.kiroCache = null;
-    this.codexLiveOverride = null;
-    this.codexLiveChecked = null;
+    this.readings.kiroCache = null;
+    this.readings.codexLiveOverride = null;
+    this.readings.codexLiveChecked = null;
     invalidateSwitch("目标已切换，切换已取消。");
     this.syncSharedSpeed(null, null);
     if (this.pickerOverlay) closeOverlay(this.pickerOverlay);
@@ -402,7 +409,7 @@ export default class ZeroHerdr extends View {
         this.setChannel(name, { state: "loading" })) cx.notify();
     return this.guarded(name, read, {
       timeoutMs, cx,
-      isCurrent: () => identity === this.targetIdentity && identity === targetKey(activeTarget()),
+      isCurrent: () => identity === this.readings.targetIdentity && identity === targetKey(activeTarget()),
     });
   }
 
@@ -412,11 +419,11 @@ export default class ZeroHerdr extends View {
       const data = await exec("node", [appHome() + "/mods/zero-herdr/codex-status.cjs", pane?.cwd ?? "", lead.title ?? ""], { timeout: 5000 }).then((r) => JSON.parse(r.stdout));
       if (!data || data.error) return data;
       if (!data.pendingSession) {
-        this.codexLiveOverride = null;
+        if (identity === this.readings.targetIdentity) this.readings.codexLiveOverride = null;
         return data;
       }
-      if (this.codexLiveOverride?.identity === identity) {
-        const live = this.codexLiveOverride.live;
+      if (this.readings.codexLiveOverride?.identity === identity) {
+        const live = this.readings.codexLiveOverride.live;
         return {
           ...data,
           model: live.model || data.model,
@@ -427,16 +434,18 @@ export default class ZeroHerdr extends View {
       return data;
     }, cx);
     if (!payload) {
-      this.syncSharedSpeed(null, null);
+      if (identity === this.readings.targetIdentity && this.channel("codex").state !== "ready") {
+        this.syncSharedSpeed(null, null);
+      }
       return;
     }
     this.applyCodexPayload(payload, lead, cx);
     // Only read the live terminal screen once on first entry to a brand-new
     // session, or while actively confirming a switch — never on every 3s tick.
     const awaiting = switchState()?.state === "awaiting" && switchState()?.address === lead?.address;
-    const needInitialLive = Boolean(payload.pendingSession && this.codexLiveChecked !== identity);
+    const needInitialLive = Boolean(payload.pendingSession && this.readings.codexLiveChecked !== identity);
     if ((awaiting || needInitialLive) && lead?.address) {
-      this.codexLiveChecked = identity;
+      this.readings.codexLiveChecked = identity;
       this.refineCodexFromTerminal(payload, lead, identity, cx);
     }
   }
@@ -453,22 +462,22 @@ export default class ZeroHerdr extends View {
   }
 
   async refineCodexFromTerminal(basePayload, lead, identity, cx) {
-    if (this.busy.codexLive) return;
-    const seq = this.seq.codex ?? 0;
-    this.busy.codexLive = true;
+    if (this.readings.busy.codexLive) return;
+    const seq = this.readings.seq.codex ?? 0;
+    this.readings.busy.codexLive = true;
     try {
       const screen = (await this.withTimeout(hc(["read", lead.address, "--lines", "40"]), 900, cx))?.stdout ?? "";
-      if (!this.seqCurrent("codex", seq) || identity !== this.targetIdentity || identity !== targetKey(activeTarget())) return;
+      if (!this.seqCurrent("codex", seq) || identity !== this.readings.targetIdentity || identity !== targetKey(activeTarget())) return;
       const live = parseCodexTerminalState(screen, basePayload.models);
       if (!live) return;
-      const prevLive = this.codexLiveOverride?.identity === identity ? this.codexLiveOverride.live : {};
+      const prevLive = this.readings.codexLiveOverride?.identity === identity ? this.readings.codexLiveOverride.live : {};
       const mergedLive = {
         model: live.model || prevLive.model || null,
         effort: live.effort || prevLive.effort || null,
         serviceTier: live.serviceTier || prevLive.serviceTier || null,
       };
       if (basePayload.pendingSession) {
-        this.codexLiveOverride = { identity, live: mergedLive };
+        this.readings.codexLiveOverride = { identity, live: mergedLive };
       }
       const merged = {
         ...basePayload,
@@ -483,19 +492,19 @@ export default class ZeroHerdr extends View {
         observedAt: Date.now(),
       });
       this.applyCodexPayload(merged, lead, cx);
-      if (changed) cx.notify();
+      if (changed) this.notifyReading(cx);
     } catch {
       // Optional refinement: never surface terminal read errors on top of valid config/rollout data.
     } finally {
-      this.busy.codexLive = false;
+      this.readings.busy.codexLive = false;
     }
   }
 
   async readKiro(space, lead, pane, cx) {
     const payload = await this.readSessionChannel("kiro", space, lead, pane, async () => {
       const [sessionResult, accountResult] = await Promise.allSettled([
-        exec("node", [appHome() + "/mods/zero-herdr/kiro-status.cjs", pane?.cwd ?? "", lead.title ?? "", JSON.stringify(this.kiroCache ?? null)], { timeout: 5000 }).then((r) => JSON.parse(r.stdout)),
-        readKiroAccountUsage(exec, appHome(), this.kiroAccountCache),
+        exec("node", [appHome() + "/mods/zero-herdr/kiro-status.cjs", pane?.cwd ?? "", lead.title ?? "", JSON.stringify(this.readings.kiroCache ?? null)], { timeout: 5000 }).then((r) => JSON.parse(r.stdout)),
+        readKiroAccountUsage(exec, appHome(), this.readings.kiroAccountCache),
       ]);
       const session = sessionResult.status === 'fulfilled' ? sessionResult.value : { error: 'Kiro session data unavailable' };
       const account = accountResult.status === 'fulfilled' ? accountResult.value
@@ -503,8 +512,8 @@ export default class ZeroHerdr extends View {
       // An empty/new session can still have a valid account credit balance.
       return { ...session, error: null, accountCredits: account };
     }, cx, 10_000);
-    if (payload?.cache) this.kiroCache = payload.cache;
-    if (payload) this.kiroAccountCache = payload.accountCredits;
+    if (payload?.cache) this.readings.kiroCache = payload.cache;
+    if (payload) this.readings.kiroAccountCache = payload.accountCredits;
   }
 
   async readAgy(space, lead, pane, cx) {
@@ -533,9 +542,9 @@ export default class ZeroHerdr extends View {
       if (this.setChannel("git", { state: "loading", data: null, message: null, observedAt: null })) cx.notify();
     }
     if (!cwd) return;
-    if (this.busy.git) return;
+    if (this.readings.busy.git) return;
     const seq = this.seqStart("git");
-    this.busy.git = true;
+    this.readings.busy.git = true;
     let changed = false;
     try {
       // C07: --no-optional-locks keeps polling from taking git's index locks.
@@ -550,7 +559,7 @@ export default class ZeroHerdr extends View {
       if (!this.seqCurrent("git", seq) || key !== gitTargetKey(activeTarget())) return;
       changed = this.setChannel("git", { state: "error", message: String(error?.message ?? error), data: null, observedAt: null });
     } finally {
-      this.busy.git = false;
+      this.readings.busy.git = false;
       if (changed) cx.notify();
     }
   }
@@ -559,8 +568,8 @@ export default class ZeroHerdr extends View {
    *  replaces it, and unknown ownership only ever shows as stale. */
   async refreshLimits(cx) {
     const { space, lead } = activeTarget();
-    if (programKey(lead) !== "kimi-code" || space?.machine || this.busy.limits) return;
-    this.busy.limits = true;
+    if (programKey(lead) !== "kimi-code" || space?.machine || this.readings.busy.limits) return;
+    this.readings.busy.limits = true;
     let changed = false;
     try {
       const result = await exec("node", [appHome() + "/mods/zero-herdr/kimi-status.cjs"], { timeout: 10000 });
@@ -568,18 +577,18 @@ export default class ZeroHerdr extends View {
       if (!payload.error) {
         const account = payload.account ?? null;
         const keepData = { fiveHour: payload.fiveHour, weekly: payload.weekly };
-        const prev = this.limits;
-        this.limits = { data: keepData, readAt: Date.now(), account };
-        localStorage.setItem("kimi.limits", JSON.stringify(this.limits));
-        changed = JSON.stringify(prev) !== JSON.stringify(this.limits);
+        const prev = this.readings.limits;
+        this.readings.limits = { data: keepData, readAt: Date.now(), account };
+        localStorage.setItem("kimi.limits", JSON.stringify(this.readings.limits));
+        changed = JSON.stringify(prev) !== JSON.stringify(this.readings.limits);
       } else {
         changed = this.setChannel("limits", { state: "error", message: payload.error, data: null, observedAt: null });
       }
     } catch (error) {
       changed = this.setChannel("limits", { state: "error", message: String(error?.message ?? error), data: null, observedAt: null });
     } finally {
-      this.busy.limits = false;
-      if (changed) cx.notify();
+      this.readings.busy.limits = false;
+      if (changed) this.notifyReading(cx);
     }
   }
 
@@ -627,7 +636,7 @@ export default class ZeroHerdr extends View {
     const agyCh = this.channel("agy");
     const usageCh = this.channel("usage");
     const gitCh = this.gitKey === gitTargetKey(target) ? this.channel("git") : { state: "loading", data: null };
-    const adapter = this.adapter;
+    const adapter = this.readings.adapter;
     const active =
       adapter === "codex" ? codexCh
       : adapter === "kiro" ? kiroCh
@@ -639,7 +648,7 @@ export default class ZeroHerdr extends View {
     const sessionEmpty = active?.state === "empty";
     const sessionLoading = active?.state === "loading" || (active?.state === "idle" && Boolean(lead));
     const data = active?.data ?? {};
-    const limitsData = !space?.machine ? this.limits?.data ?? {} : {};
+    const limitsData = !space?.machine ? this.readings.limits?.data ?? {} : {};
     const isKimi = adapter === "kimi-code";
     const context = data.context ?? (isKimi ? usageCh.data : null);
     const isKiro = adapter === "kiro";
@@ -650,7 +659,7 @@ export default class ZeroHerdr extends View {
     const creditValue = data.creditUsage?.used ?? data.credits;
     const credits = creditValue != null && Number.isFinite(Number(creditValue)) && Number(creditValue) >= 0 ? Number(creditValue) : null;
     const quotaStale =
-      (isKimi && this.limits && (!this.limits.account || this.limits.readAt == null || Date.now() - this.limits.readAt > STALE_AFTER)) ||
+      (isKimi && this.readings.limits && (!this.readings.limits.account || this.readings.limits.readAt == null || Date.now() - this.readings.limits.readAt > STALE_AFTER)) ||
       this.isStale(active ?? {});
     const working = lead?.status === "working";
     return {
@@ -674,14 +683,23 @@ export default class ZeroHerdr extends View {
   // Context uses a position scale; quota keeps its original remaining dots.
   // Every color follows theme().
   render(cx) {
+    const visible = this.visible();
+    if (this.compact && !visible) return div();
     const gone = Date.now() - this.lastRender > HIDDEN_AFTER;
     this.lastRender = Date.now();
+    const revealed = visible && this.readings.presenter !== this;
+    if (revealed) this.readings.presenter = this;
     const targetChanged = this.syncTarget(activeTarget());
-    if ((gone || targetChanged) && this.visible() && cx?.spawn) {
+    if ((revealed || gone || targetChanged) && visible && cx?.spawn) {
       cx.spawn((cx) => this.refreshSession(cx));
-      cx.spawn((cx) => this.refreshGit(cx));
+      cx.spawn((cx) => this.refreshLimits(cx));
+      if (!this.compact) cx.spawn((cx) => this.refreshGit(cx));
     }
     const p = palette(), m = this.model();
+    if (this.compact) {
+      const settled = trackPanelReveal(this, "status-rail", visible, cx);
+      return renderStatusRail(m, p, settled);
+    }
     const glass = glassOn();
     const material = cardMaterial(p, { glass });
     const { space, tab, lead, pane } = m;
@@ -725,7 +743,7 @@ export default class ZeroHerdr extends View {
       .when(Boolean(right), el => el.child(right));
     const action = (id, glyph, tip, fn) => div().id(id).size(24).flex_none().flex().items_center().justify_center()
       .rounded(7).cursor_pointer().hover(s => s.bg(p.hover)).tooltip(tip).on_click(fn).child(icon(glyph));
-    const percent = value => Number.isFinite(Number(value)) && value != null ? Math.max(0, Math.min(100, Number(value))) : null;
+    const percent = usagePercent;
     const dots = (value, count = 18, color = p.accent) => {
       const n = percent(value);
       const filled = n == null ? 0 : Math.max(n > 0 ? 1 : 0, Math.round(n * count / 100));

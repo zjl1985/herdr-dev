@@ -1,7 +1,7 @@
-import { View, div, svg, image } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { View, PathBuilder, div, svg, image } from "gpui-kit";
+import { Popup, h_flex, v_flex } from "gpui-base";
 import { T, UI, MONO as ZERO_MONO } from "./zero-tokens.js";
-import { depthTokens, glassBg, glassOn } from "./zero-kit.js";
+import { depthTokens, glassBg, glassOn, motionOn } from "./zero-kit.js";
 import {
   spaces,
   agents,
@@ -18,6 +18,7 @@ import {
   placement,
   updates,
   layout,
+  settings,
   props,
   machines,
   hc,
@@ -34,6 +35,11 @@ const SIDEBAR_W = 268;
 const INSTANT = "claude-drawer.instant";
 
 const EDGE = 44;
+const RAIL_INSET = 10;
+const RAIL_WIDTH = EDGE + RAIL_INSET;
+const RAIL_SHOULDER = 15;
+const RAIL_LEAVE_MS = 120;
+const POPUP_WINDOW_INSET = 8;
 const ROW = 32;
 const TILE = 26;
 const MONO = ZERO_MONO;
@@ -274,13 +280,13 @@ function statusBadge(id, status, t, haloBg, corner = "bottom") {
 }
 
 // 分组标题：收起态是居中 12px 细刻线，展开态与图标左边缘严格对齐（Michael Filipiuk 原则）
-function sectionLabel(id, label, rightEl, onRight, t, { expanded = false, depth = null } = {}) {
+function sectionLabel(id, label, rightEl, onRight, t, { expanded = false, depth = null, edgeDrawer = false } = {}) {
   if (expanded) {
     return h_flex()
       .id(id)
       .w_full()
-      .h(20)
-      .mt(9)
+      .h(edgeDrawer ? 18 : 20)
+      .mt(edgeDrawer ? 6 : 9)
       .pl(15)
       .pr(14)
       .items_center()
@@ -301,22 +307,73 @@ function dividerRow(id, onRight, t, depth = null) {
   return row(id, onRight, 10, edge, body, t, { interactive: false }).mt(4).mb(2);
 }
 
+function railShoulder(win, fill, bottom) {
+  const width = 27;
+  const height = RAIL_SHOULDER + 1;
+  const y = (n) => bottom ? height - n : n;
+  const path = PathBuilder.fill()
+    .move_to(0, y(0))
+    .cubic_bezier_to(width, y(RAIL_SHOULDER), 0, y(11), 10, y(RAIL_SHOULDER))
+    .line_to(width, y(height))
+    .line_to(0, y(height))
+    .close().build();
+  return div().absolute().left(0).w(width).h(height)
+    .when(bottom, (el) => el.bottom(0))
+    .when(!bottom, (el) => el.top(0))
+    .child(win.paint_path(path, fill));
+}
+
+function drawerSurface(content, fill, expanded) {
+  const win = globalThis.window;
+  return v_flex().id("left-drawer-surface").relative().flex_none().overflow_hidden()
+    .w(expanded ? SIDEBAR_W : RAIL_WIDTH).py(RAIL_SHOULDER)
+    .when(motionOn(), (el) =>
+      el.transition("width", { duration: expanded ? OPEN_MS : CLOSE_MS, easing: "ease-out" }))
+    .child(div().absolute().left(0).right(0).top(RAIL_SHOULDER).bottom(RAIL_SHOULDER)
+      .rounded_r(12).bg(fill))
+    .when(Boolean(win?.paint_path), (el) =>
+      el.child(railShoulder(win, fill, false)).child(railShoulder(win, fill, true)))
+    .child(content);
+}
+
 export default class ClaudeDrawer extends View {
   init(_props, cx) {
+    const options = props();
     this.wasVisible = false;
     this.shown = false;
     this.leaving = false;
     this.syncing = false;
+    this.edgeOpen = false;
+    this.edgeClose = null;
+    if (options?.drawerController) return;
     this.folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]"));
     this.hosts = [];
-    if (!props()?.ghost && cx?.timer) {
+    if (!options?.ghost && cx?.timer) {
       cx.timer.after(10, (cx) => this.refreshHosts(cx));
       cx.timer.every(15000, (cx) => this.refreshHosts(cx));
       cx.timer.every(1000, (cx) => {
         const p = placement();
-        if ((!p || p.hovered || props()?.pinned) && agents().some((a) => a.status === "working")) {
+        const expanded = options?.edgeDrawer ? this.edgeOpen : !p || p.hovered;
+        if ((expanded || options?.pinned) && agents().some((a) => a.status === "working")) {
           cx.notify();
         }
+      });
+    }
+  }
+
+  updateEdgeHover(hovered, cx) {
+    if (this.edgeClose) {
+      this.edgeClose.cancel();
+      this.edgeClose = null;
+    }
+    if (hovered && !this.edgeOpen) {
+      this.edgeOpen = true;
+      cx.notify();
+    } else if (!hovered && this.edgeOpen) {
+      this.edgeClose = cx.timer.after(RAIL_LEAVE_MS, (cx) => {
+        this.edgeClose = null;
+        this.edgeOpen = false;
+        cx.notify();
       });
     }
   }
@@ -436,6 +493,13 @@ export default class ClaudeDrawer extends View {
 
   switchMode(pin, cx) {
     if (this.leaving) return;
+    if (pin && props()?.edgeDrawer) {
+      this.edgeOpen = false;
+      setShared(INSTANT, true);
+      run("layout.hide", { id: "drawer-gutter" });
+      run("layout.show", { id: "sidebar" });
+      return;
+    }
     this.leaving = true;
     if (pin) {
       cx.notify();
@@ -467,13 +531,15 @@ export default class ClaudeDrawer extends View {
   }
 
   render(cx) {
-    const pinned = Boolean(props()?.pinned);
-    const ghost = props()?.ghost ?? null;
+    const options = props();
+    const edgeDrawer = Boolean(options?.edgeDrawer);
+    const pinned = Boolean(options?.pinned);
+    const ghost = options?.ghost ?? null;
     const tree = layout();
     const sidebarShown = !findNode(tree, "sidebar")?.hidden;
     const gutterShown = !findNode(tree, "drawer-gutter")?.hidden;
 
-    if (!pinned && !ghost && !this.leaving && !this.syncing && sidebarShown === gutterShown) {
+    if (!pinned && !ghost && !edgeDrawer && !this.leaving && !this.syncing && sidebarShown === gutterShown) {
       this.syncing = true;
       cx.timer.after(0, (cx) => {
         run(sidebarShown ? "layout.hide" : "layout.show", { id: "drawer-gutter" });
@@ -481,14 +547,16 @@ export default class ClaudeDrawer extends View {
         cx.notify();
       });
     }
+    if (options?.drawerController) return div();
 
     const visible = ghost ? true : pinned ? sidebarShown : !sidebarShown;
     if (!visible) {
       this.wasVisible = false;
       this.shown = false;
+      this.edgeOpen = false;
       return div();
     }
-    if (!this.wasVisible) {
+    if (!edgeDrawer && !this.wasVisible) {
       this.wasVisible = true;
       if (pinned && !ghost && shared(INSTANT)) {
         this.shown = true;
@@ -515,7 +583,7 @@ export default class ClaudeDrawer extends View {
     const foc = focused();
     const focusedPane = foc?.pane ?? null;
     const updateReady = Boolean(updates().app.ready);
-    const expanded = !place || Boolean(place.hovered);
+    const expanded = edgeDrawer ? this.edgeOpen : !place || Boolean(place.hovered);
     const haloBg = pinned || ghost ? t.chrome : t.popover ?? t.surface;
 
     const win = appWindow();
@@ -560,8 +628,9 @@ export default class ClaudeDrawer extends View {
       // F02: a pinned drawer fills its resizable layout column (220-360px);
       // the floating drawer keeps the 268px design width.
       .when(pinned, (r) => r.w_full().h_full().flex_none().overflow_y_scrollbar())
-      .when(!pinned, (r) => r.w(SIDEBAR_W))
-      .when(!pinned && !ghost && glass, (r) =>
+      .when(!pinned && !edgeDrawer, (r) => r.w(SIDEBAR_W))
+      .when(edgeDrawer, (r) => r.w(SIDEBAR_W - RAIL_INSET).ml(RAIL_INSET).flex_none())
+      .when(!pinned && !ghost && !edgeDrawer && glass, (r) =>
         r.bg(depth.panelBg).rounded(12)
       )
       .relative()
@@ -570,10 +639,9 @@ export default class ClaudeDrawer extends View {
       .gap(2)
       .font_family(UI)
       .text_size(12.5)
-      .opacity(on ? 1 : 0)
-      .left(on ? 0 : slide)
-      .transition("opacity", { duration: FADE_MS, easing: "ease-out" })
-      .transition("left", { duration: FADE_MS + 40, easing: "ease-out" });
+      .when(!edgeDrawer, (r) => r.opacity(on ? 1 : 0).left(on ? 0 : slide)
+        .transition("opacity", { duration: FADE_MS, easing: "ease-out" })
+        .transition("left", { duration: FADE_MS + 40, easing: "ease-out" }));
 
     // 1. 顶部：干净的猫咪徽记 + 品牌标题 + 微标签 + 搜索 / 侧栏切换（无多余边框）
     const brandEdge = div()
@@ -601,7 +669,7 @@ export default class ClaudeDrawer extends View {
               .text_color(t.foreground)
               .child("Zero")
           )
-          .child(
+          .when(!edgeDrawer, (el) => el.child(
             div()
               .px(5)
               .h(15)
@@ -613,7 +681,7 @@ export default class ClaudeDrawer extends View {
               .text_size(8.5)
               .text_color(t.dim)
               .child("HERDR")
-          )
+          ))
       )
       .child(
         h_flex()
@@ -672,7 +740,7 @@ export default class ClaudeDrawer extends View {
         )
       );
     root.child(
-      row("drawer-new", onRight, ROW, newEdge, newBody, t, { expanded, depth, well: true })
+      row("drawer-new", onRight, ROW, newEdge, newBody, t, { expanded, depth, well: !edgeDrawer })
         .tooltip(newSpaceKey ? `New space (${newSpaceKey})` : "New space")
         .on_click(() => run("space.new"))
     );
@@ -685,7 +753,7 @@ export default class ClaudeDrawer extends View {
         div().text_size(9.5).text_color(t.dim).child(String(spaceList.length)),
         onRight,
         t,
-        { expanded, depth }
+        { expanded, depth, edgeDrawer }
       )
     );
 
@@ -826,7 +894,7 @@ export default class ClaudeDrawer extends View {
             .child(div().text_size(9.5).text_color(t.dim).child(`/${agentList.length}`))
         : div().text_size(9.5).text_color(t.dim).child(String(agentList.length));
 
-    root.child(sectionLabel("drawer-agents-label", "Agents", agentsMeta, onRight, t, { expanded, depth }));
+    root.child(sectionLabel("drawer-agents-label", "Agents", agentsMeta, onRight, t, { expanded, depth, edgeDrawer }));
 
     if (agentList.length === 0) {
       root.child(
@@ -1031,6 +1099,15 @@ export default class ClaudeDrawer extends View {
         .on_click(() => run("app.settings"))
     );
 
+    if (edgeDrawer) {
+      const surface = drawerSurface(root, haloBg, expanded)
+        // The popup keeps an 8px viewport margin. The drawer joins the window edge.
+        .left(-POPUP_WINDOW_INSET / settings().zoom)
+        .on_hover((hovered, cx) => this.updateEdgeHover(hovered, cx));
+      return v_flex().size_full().justify_center().items_start().child(
+        Popup.new("left-drawer", div().size(0)).size(0).anchor("left_center").content(surface)
+      );
+    }
     if (ghost) {
       const open = ghost === "open";
       const width = open ? (this.shown ? SIDEBAR_W : 0) : this.shown ? 0 : SIDEBAR_W;

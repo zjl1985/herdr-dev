@@ -116,6 +116,12 @@ export function parseKimiUsage(output) {
   return { percent: Number(match[1]), used: match[2], total: match[3] };
 }
 
+export function usagePercent(value) {
+  return value != null && Number.isFinite(Number(value))
+    ? Math.max(0, Math.min(100, Number(value)))
+    : null;
+}
+
 /** Strip leading punctuation/symbols from terminal titles. */
 export function cleanTitle(title) {
   return (title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
