@@ -23,7 +23,7 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
-const PER_FOLDER = 500, TOTAL = 5000;
+const PER_FOLDER = 500, TOTAL = 5000, REFRESH_GAP = 500;
 
 async function directory(path, on) {
   const windowsDirectory = async () => {
@@ -63,13 +63,28 @@ export default class Files extends View {
     this.watched = root;
     const context = this.context;
     cx.spawn(async cx => {
-      try { while (this.context === context) { await watchFolder(root); if (this.current(context)) this.refresh(cx); } }
+      try { while (this.context === context) { await watchFolder(root); if (this.current(context)) this.scheduleRefresh(cx); } }
       catch { if (this.context === context) this.watched = null; }
     });
   }
 
   current(context) {
     return this.context === context && key() === context.key;
+  }
+
+  // Coalesce bursts of file events (agents writing, builds) into one rescan
+  // at most every REFRESH_GAP ms; a burst during a scan queues one more.
+  scheduleRefresh(cx) {
+    if (this.loading) { this.rescan = true; return; }
+    if (this.refreshTimer || !cx?.timer?.after) return;
+    this.refreshTimer = cx.timer.after(REFRESH_GAP, (cx) => {
+      this.refreshTimer = null;
+      this.refresh(cx);
+    });
+  }
+
+  snapshot() {
+    return JSON.stringify([[...this.entries], this.marks, this.error, this.limited]);
   }
 
   async loadFolder(path, context) {
@@ -93,7 +108,9 @@ export default class Files extends View {
     }
     if (!cwd || this.loading) return;
     const context = this.context;
+    const before = this.snapshot();
     this.loading = true;
+    this.rescan = false;
     this.limited = false;
     cx.spawn(async cx => {
       try {
@@ -114,7 +131,13 @@ export default class Files extends View {
         if (!this.current(context)) return;
         this.marks = marks; this.error = null; this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally { if (this.context === context) this.loading = false; cx.notify(); }
+      finally {
+        if (this.context === context) this.loading = false;
+        // Skip the repaint when nothing visible changed (the common case for
+        // event-driven rescans), unless a frame drew the loading state.
+        if (this.drewLoading || this.snapshot() !== before) cx.notify();
+        if (this.rescan && this.context === context) { this.rescan = false; this.scheduleRefresh(cx); }
+      }
     });
   }
 
@@ -183,6 +206,7 @@ export default class Files extends View {
 
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
+    this.drewLoading = Boolean(this.loading);
     const t = theme();
     const rootTree = typeof layout === "function" ? layout() : null;
     const panel = findNode(rootTree, "panel");

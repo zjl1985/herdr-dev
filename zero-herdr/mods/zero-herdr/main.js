@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props as viewProps, run, settings, shared, setShared, spaces, theme } from "herdr";
+import { agents, appHome, closeOverlay, exec, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props as viewProps, run, settings, shared, setShared, spaces, theme, window as appWindow } from "herdr";
 // C11: Z no longer calls setAgentOrder — the drawer owns traversal order.
 import { effortProfile, folder, formatDuration, formatResetCountdown, formatResetTime, formatResetTooltip, normalizeModelName, normalizeServiceTier, parseCodexTerminalState, parseGitStatus, parseKimiUsage, quotaPace, speedOptionsForModel, speedProfile, taskTitle, cleanTitle, usagePercent } from "./data.js";
 import { T, UI, MONO } from "./zero-tokens.js";
@@ -88,6 +88,34 @@ function classifyChannel(payload) {
   return { state: "ready" };
 }
 
+/** True only when Herdr reports the window hidden/minimized/covered. */
+function windowHidden() {
+  try { return typeof appWindow === "function" && appWindow()?.visible === false; } catch { return false; }
+}
+
+/** The working-elapsed label. Ticks itself at 1Hz while it has a start time,
+ *  so the status panel does not rebuild every card each second. */
+class ElapsedView extends View {
+  init(props, cx) {
+    this.state = props?.state ?? { since: null, color: null, visible: false };
+    this.text = null;
+    this.timer = cx?.timer?.every ? cx.timer.every(1000, (cx) => {
+      if (!this.state.since || this.state.visible === false || windowHidden()) return;
+      if (formatDuration(Date.now() - this.state.since) !== this.text) cx.notify();
+    }) : null;
+  }
+
+  async close() {
+    if (this.timer) try { this.timer.cancel(); } catch {}
+    this.timer = null;
+  }
+
+  render() {
+    this.text = this.state.since ? formatDuration(Date.now() - this.state.since) : "";
+    return div().font_family(MONO).text_size(10).text_color(this.state.color ?? palette().muted).child(this.text);
+  }
+}
+
 export default class ZeroHerdr extends View {
   init(props, cx) {
     this.compact = Boolean(viewProps()?.compact ?? props?.compact);
@@ -96,7 +124,7 @@ export default class ZeroHerdr extends View {
     this.readings.views += 1;
     this.lastRender = Date.now();
     this.tasks = [];
-    this.every(cx, 3000, (cx) => this.refreshSession(cx));
+    this.every(cx, 5000, (cx) => this.refreshSession(cx));
     this.every(cx, 60_000, (cx) => this.refreshLimits(cx));
     if (this.compact) return;
 
@@ -112,17 +140,13 @@ export default class ZeroHerdr extends View {
     this.dotLoader = typeof cx?.new === "function"
       ? cx.new(DotLoaderView, { state: this.loaderState, size: 28, interactive: true })
       : null;
-    this.agentLoaderPool = typeof cx?.new === "function"
-      ? Array.from({ length: 4 }, () => {
-          const state = { active: false, status: "idle", visible: true, program: null, sig: null };
-          return { state, entity: cx.new(DotLoaderView, { state, size: 15, interactive: false }) };
-        })
-      : [];
-    this.every(cx, 5000, (cx) => this.refreshGit(cx));
-    // Working elapsed ticks at most 1Hz and only while the panel is visible.
-    this.every(cx, 1000, (cx) => {
-      if (activeTarget().lead?.status === "working") cx.notify();
-    });
+    // Working elapsed lives in its own tiny view: the 1Hz tick repaints one
+    // text run instead of rebuilding every card in the panel.
+    this.elapsedState = { since: null, color: null, visible: false };
+    this.elapsedView = typeof cx?.new === "function"
+      ? cx.new(ElapsedView, { state: this.elapsedState })
+      : null;
+    this.every(cx, 2000, (cx) => this.refreshGit(cx));
 
     // E01: the picker mod wakes this loop via run("zero-herdr.pick"); the
     // payload rides shared(PICK_KEY). Only the current target is accepted.
@@ -211,6 +235,7 @@ export default class ZeroHerdr extends View {
   /** C10: tasks die with the view (hot reload, layout hide, tab close). */
   every(cx, ms, fn) {
     const task = cx.timer.every(ms, (cx) => {
+      if (windowHidden()) return;
       if (this.visible()) fn(cx);
     });
     this.tasks.push(task);
@@ -272,11 +297,9 @@ export default class ZeroHerdr extends View {
     this.switchWatchdog = null;
     this.copyTimer = null;
     if (this.dotLoader) try { this.dotLoader.release(); } catch {}
-    for (const slot of this.agentLoaderPool ?? []) {
-      if (slot?.entity) try { slot.entity.release(); } catch {}
-    }
+    if (this.elapsedView) try { this.elapsedView.release(); } catch {}
     this.dotLoader = null;
-    this.agentLoaderPool = [];
+    this.elapsedView = null;
     this.tasks = [];
   }
 
@@ -708,6 +731,11 @@ export default class ZeroHerdr extends View {
     const stateColor = lead ? p[info.key] : p.idle;
     const working = m.working;
     const elapsed = working && tab?.working_since ? formatDuration(Date.now() - tab.working_since) : null;
+    if (this.elapsedState) {
+      this.elapsedState.since = elapsed ? tab.working_since : null;
+      this.elapsedState.color = p.muted;
+      this.elapsedState.visible = visible;
+    }
     const codex = m.codex;
     const isCodex = m.adapter === 'codex';
     const codexModelMeta = isCodex && codex ? (codex.models ?? []).find(mx => mx.id === codex.model) ?? null : null;
@@ -950,7 +978,7 @@ export default class ZeroHerdr extends View {
     };
     const isResting = !lead || lead.status === 'idle' || lead.status === 'unknown';
     const bannerColor = isResting ? (material.idleText ?? stateColor) : stateColor;
-    const panelVisible = this.visible();
+    const panelVisible = visible;
     const leadProgram = programKey(lead);
     const nextStatus = lead?.status ?? 'idle';
     if (this.loaderState) {
@@ -986,7 +1014,7 @@ export default class ZeroHerdr extends View {
         .when(Boolean(grad(material.wellTop, material.wellBottom)), el => el.child(grad(material.wellTop, material.wellBottom)))
         .when(Boolean(this.dotLoader), el => el.child(this.dotLoader))
         .child(txt(lead ? info.label : 'No agent', 11.5, bannerColor).font_weight(500))
-        .when(Boolean(elapsed), el => el.child(mono(elapsed, 10, p.muted)))
+        .when(Boolean(elapsed), el => el.child(this.elapsedView ?? mono(elapsed, 10, p.muted)))
         .when(Boolean(speedInfo?.boosted), el => el.child(
           h_flex().id('session-speed-badge').h(18).px(5.5).gap(3.5).rounded(5).flex_none().items_center()
             .bg(withAlpha(speedTone, '1c'))
@@ -1163,13 +1191,6 @@ export default class ZeroHerdr extends View {
         .when(Boolean(git.behind), row => row.child(syncPill('git-behind', '↓ ' + git.behind + ' behind', p.muted)))))
       .when(m.git.state === 'error', el => el.child(txt(m.git.message, 10.5, p.blocked)));
     const tabsById = new Map((space?.tabs ?? []).map((t) => [t.id, t]));
-    const agentPool = this.agentLoaderPool ?? [];
-    for (const slot of agentPool) {
-      slot.state.active = false;
-      slot.state.visible = false;
-      slot.state.sig = `idle:${panelVisible}:${motionEnabled}`;
-    }
-    let agentPoolIdx = 0;
     const agentCard = card('agents-card').child(heading('Agents', mono(list.length, 10.5)))
       .child(v_flex().w_full().gap(4).max_h(168).overflow_y_scrollbar().children(list.map(agent => {
         const st = statusInfo(agent.status);
@@ -1177,19 +1198,12 @@ export default class ZeroHerdr extends View {
         const isBlocked = agent.status === 'blocked';
         const isWorking = agent.status === 'working';
         const progName = agent.program?.name ?? 'Agent';
-        const progKey = programKey(agent);
         const sub = taskTitle(agent, tabsById.get(agent.tab), space);
         const showSub = Boolean(sub) && sub.toLowerCase() !== progName.toLowerCase() && sub.toLowerCase() !== (space?.name ?? '').toLowerCase();
-        let miniOrb = null;
-        if (isWorking && agentPoolIdx < agentPool.length) {
-          const slot = agentPool[agentPoolIdx++];
-          slot.state.active = true;
-          slot.state.status = 'working';
-          slot.state.visible = panelVisible;
-          slot.state.program = progKey;
-          slot.state.sig = `working:${progKey ?? ''}:${panelVisible}:${motionEnabled}`;
-          miniOrb = slot.entity;
-        }
+        // Native spin for working agents: no per-frame JS render.
+        const miniOrb = isWorking
+          ? icon('dots-spin', 11, stColor).when(motionEnabled, s => s.spin(1100))
+          : null;
         return h_flex().id('status-agent-' + agent.address).relative().overflow_hidden().w_full().min_h(showSub ? 38 : 30).px(8).py(4).gap(7).rounded(8).items_center()
           .when(agent.focused, el => el.bg(material.keycap).border(0.5).border_color(material.keycapRim).when(!glass, s => s.shadow_xs()).when(Boolean(grad(material.keycapTop, material.keycapBottom)), s => s.child(grad(material.keycapTop, material.keycapBottom))))
           .when(!agent.focused && isBlocked, el => el.bg(withAlpha(p.blocked, '14')).border(.5).border_color(withAlpha(p.blocked, '44')))
@@ -1205,7 +1219,7 @@ export default class ZeroHerdr extends View {
             .child(miniOrb ?? dot(stColor, 4.5, isWorking))
             .child(txt(st.label, 10, isBlocked || isWorking || agent.status === 'done' ? stColor : p.muted)));
       })));
-    const settled = trackPanelReveal(this, 'zero-herdr', this.visible(), cx);
+    const settled = trackPanelReveal(this, 'zero-herdr', visible, cx);
     const closing = panelClosing('zero-herdr');
     return panelMotion(v_flex().id('zero-herdr-root').size_full().font_family(UI)
       // Reserve generous shadow gutter inside the scroll viewport so 3D slabs

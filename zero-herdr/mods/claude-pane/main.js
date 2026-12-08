@@ -4,7 +4,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { T, UI, MONO } from "./zero-tokens.js";
 import { depthTokens, glassOn, motionOn, programIcon, withAlpha } from "./zero-kit.js";
-import { DotLoaderView, StatusCapsuleView } from "./dot-loader.js";
+import { StatusCapsuleView } from "./dot-loader.js";
 import { panes, props, run, theme, home, shared, setShared } from "herdr";
 
 function icon(p, size, color) {
@@ -43,20 +43,14 @@ function button(t, d, id, name, tip, command, args, danger = false) {
 
 export default class ClaudePane extends View {
   init(_props, cx) {
-    this.loaderState = { active: false, status: "idle", visible: false, program: null, sig: null };
     this.blockedState = { status: "blocked", label: "Needs input", sub: "", visible: false, compact: true, sig: null };
-    this.dotLoader = typeof cx?.new === "function"
-      ? cx.new(DotLoaderView, { state: this.loaderState, size: 16, interactive: false })
-      : null;
     this.blockedCapsule = typeof cx?.new === "function"
       ? cx.new(StatusCapsuleView, { state: this.blockedState })
       : null;
   }
 
   async close() {
-    if (this.dotLoader) try { this.dotLoader.release(); } catch {}
     if (this.blockedCapsule) try { this.blockedCapsule.release(); } catch {}
-    this.dotLoader = null;
     this.blockedCapsule = null;
   }
 
@@ -67,7 +61,6 @@ export default class ClaudePane extends View {
     const all = panes();
     const p = all.find((x) => x.pane === props()?.pane);
     if (!p) {
-      if (this.loaderState) { this.loaderState.active = false; this.loaderState.visible = false; }
       if (this.blockedState) { this.blockedState.visible = false; }
       return div();
     }
@@ -81,14 +74,6 @@ export default class ClaudePane extends View {
     const progKey = p.program?.key ?? p.app ?? null;
     const canShowChat = shared("layout") === "zero-herdr" && (progKey === "codex" || p.app === "codex")
       && p.terminal && !p.terminal.includes("/");
-    if (this.loaderState) {
-      const working = st === "working";
-      this.loaderState.active = working;
-      this.loaderState.status = st ?? "idle";
-      this.loaderState.visible = working;
-      this.loaderState.program = progKey;
-      this.loaderState.sig = `${working}:${progKey ?? ""}:${motionEnabled}`;
-    }
     if (this.blockedState) {
       const blocked = st === "blocked";
       this.blockedState.visible = blocked;
@@ -113,7 +98,8 @@ export default class ClaudePane extends View {
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).font_family(MONO).text_size(10.5).tooltip(p.cwd ?? "").child(folder(p.cwd)))
       .when(st === "working", (el) =>
-        el.child(this.dotLoader ?? svg("mods/zero-ui/icons/spinner.svg").size(12).flex_none().text_color(t.working).when(motionEnabled, s => s.spin(900)))
+        // Native spin: runs in GPUI without re-rendering this header per frame.
+        el.child(svg("mods/zero-ui/icons/dots-spin.svg").size(13).flex_none().text_color(t.accent ?? t.working).when(motionEnabled, s => s.spin(1100)))
       )
       .when(st === "blocked", (el) =>
         el.child(

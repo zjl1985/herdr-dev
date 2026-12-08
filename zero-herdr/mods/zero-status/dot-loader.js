@@ -13,8 +13,18 @@ import { gradientLayer, motionOn, withAlpha } from "./zero-kit.js";
 const TAU = Math.PI * 2;
 const LOADER_STORAGE_KEY = "zero.dotLoader.preset";
 const CAPSULE_STORAGE_KEY = "zero.capsule.pattern";
-const FRAME_MS = 45; // ~22 fps while active
+const FRAME_MS = 66; // ~15 fps while active
+const IDLE_MS = 250; // at rest: only watch for state changes from the parent
 const PERIOD_MS = 3400;
+
+/** Keep one interval per view, switching between frame and idle cadence so a
+ *  resting loader wakes JS 4x a second instead of ~22x. */
+function retime(view, cx, ms, tick) {
+  if (view.timer && view.tickMs === ms) return;
+  if (view.timer) try { view.timer.cancel(); } catch {}
+  view.tickMs = ms;
+  view.timer = cx?.timer?.every ? cx.timer.every(ms, tick) : null;
+}
 
 function fibSphere(count) {
   return Array.from({ length: count }, (_, i) => {
@@ -351,21 +361,25 @@ export class DotLoaderView extends View {
     this.lastTick = Date.now();
     this.previewUntil = 0;
     this.lastSig = this.state.sig ?? null;
-    this.timer = cx.timer.every(FRAME_MS, (cx) => {
-      const now = Date.now();
-      const sigChanged = this.state.sig !== this.lastSig;
-      if (sigChanged) this.lastSig = this.state.sig;
-      const running = (Boolean(this.state.active) || now < this.previewUntil) && (this.state.visible !== false) && motionOn();
-      if (!running) {
-        this.lastTick = now;
-        if (sigChanged) cx.notify();
-        return;
-      }
-      const dt = Math.min(120, Math.max(0, now - this.lastTick));
+    this.timer = null;
+    retime(this, cx, FRAME_MS, (cx) => this.tick(cx));
+  }
+
+  tick(cx) {
+    const now = Date.now();
+    const sigChanged = this.state.sig !== this.lastSig;
+    if (sigChanged) this.lastSig = this.state.sig;
+    const running = (Boolean(this.state.active) || now < this.previewUntil) && (this.state.visible !== false) && motionOn();
+    retime(this, cx, running ? FRAME_MS : IDLE_MS, (cx) => this.tick(cx));
+    if (!running) {
       this.lastTick = now;
-      this.phase = (this.phase + dt / PERIOD_MS) % 1;
-      cx.notify();
-    });
+      if (sigChanged) cx.notify();
+      return;
+    }
+    const dt = Math.min(120, Math.max(0, now - this.lastTick));
+    this.lastTick = now;
+    this.phase = (this.phase + dt / PERIOD_MS) % 1;
+    cx.notify();
   }
 
   activePreset() {
@@ -388,6 +402,7 @@ export class DotLoaderView extends View {
     }
     this.lastTick = Date.now();
     this.previewUntil = Date.now() + 2000;
+    retime(this, cx, FRAME_MS, (cx) => this.tick(cx));
     cx.notify();
   }
 
@@ -532,6 +547,17 @@ export function waveLetterColors(word, t, active, baseColor, accentColor, bright
   });
 }
 
+/** Merge adjacent letters that share a color into one `{ ch, color }` run. */
+export function letterRuns(letters) {
+  const runs = [];
+  for (const item of letters) {
+    const last = runs[runs.length - 1];
+    if (last && last.color === item.color) last.ch += item.ch;
+    else runs.push({ ch: item.ch, color: item.color });
+  }
+  return runs;
+}
+
 export class StatusCapsuleView extends View {
   init(props, cx) {
     this.state = props?.state ?? {
@@ -547,22 +573,26 @@ export class StatusCapsuleView extends View {
     this.phase = 0;
     this.lastTick = Date.now();
     this.lastSig = this.state.sig ?? null;
-    this.timer = cx.timer.every(FRAME_MS, (cx) => {
-      const now = Date.now();
-      const sigChanged = this.state.sig !== this.lastSig;
-      if (sigChanged) this.lastSig = this.state.sig;
-      const st = this.state.status ?? "idle";
-      const running = (st === "working" || st === "blocked") && (this.state.visible !== false) && motionOn();
-      if (!running) {
-        this.lastTick = now;
-        if (sigChanged) cx.notify();
-        return;
-      }
-      const dt = Math.min(120, Math.max(0, now - this.lastTick));
+    this.timer = null;
+    retime(this, cx, FRAME_MS, (cx) => this.tick(cx));
+  }
+
+  tick(cx) {
+    const now = Date.now();
+    const sigChanged = this.state.sig !== this.lastSig;
+    if (sigChanged) this.lastSig = this.state.sig;
+    const st = this.state.status ?? "idle";
+    const running = (st === "working" || st === "blocked") && (this.state.visible !== false) && motionOn();
+    retime(this, cx, running ? FRAME_MS : IDLE_MS, (cx) => this.tick(cx));
+    if (!running) {
       this.lastTick = now;
-      this.phase = (this.phase + dt / PERIOD_MS) % 1;
-      cx.notify();
-    });
+      if (sigChanged) cx.notify();
+      return;
+    }
+    const dt = Math.min(120, Math.max(0, now - this.lastTick));
+    this.lastTick = now;
+    this.phase = (this.phase + dt / PERIOD_MS) % 1;
+    cx.notify();
   }
 
   cyclePattern(cx) {
@@ -670,7 +700,9 @@ export class StatusCapsuleView extends View {
         h_flex()
           .items_center()
           .children(
-            letters.map((item) =>
+            // Same-colored neighbours share one text run: fewer elements to
+            // shape per frame, identical look.
+            letterRuns(letters).map((item) =>
               div()
                 .text_size(compact ? 10.5 : 11)
                 .font_weight(st === "idle" ? 400 : 500)
