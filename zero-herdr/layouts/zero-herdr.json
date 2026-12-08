@@ -120,36 +120,55 @@
               "gap": 8,
               "children": [
                 {
-                  "id": "main",
-                  "type": "block",
-                  "radius": 12,
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 8,
+                  "id": "main-view",
+                  "type": "stack",
+                  "active": "main",
+                  "children": [
+                    {
+                      "id": "main",
+                      "type": "block",
                       "radius": 12,
-                      "background": "background",
-                      "lone": true,
-                      "veil": 0.14,
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "gap": 8,
+                          "radius": 12,
+                          "background": "background",
+                          "lone": true,
+                          "veil": 0.14,
+                          "border": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "shadow": "sm",
+                          "header": {
+                            "content": {
+                              "mod": "claude-pane"
+                            },
+                            "height": 34,
+                            "position": "top",
+                            "reveal": "always"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "id": "conversation",
+                      "type": "block",
+                      "radius": 12,
                       "border": {
                         "width": 1,
                         "color": "border"
                       },
-                      "focus": {
-                        "width": 1,
-                        "color": "border"
-                      },
-                      "shadow": "sm",
-                      "header": {
-                        "content": {
-                          "mod": "claude-pane"
-                        },
-                        "height": 34,
-                        "position": "top",
-                        "reveal": "always"
+                      "content": {
+                        "mod": "zero-chat"
                       }
                     }
-                  }
+                  ]
                 },
                 {
                   "id": "panel",

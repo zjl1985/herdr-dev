@@ -5,7 +5,7 @@ import { h_flex } from "gpui-base";
 import { T, UI, MONO } from "./zero-tokens.js";
 import { depthTokens, glassOn, motionOn, programIcon, withAlpha } from "./zero-kit.js";
 import { DotLoaderView, StatusCapsuleView } from "./dot-loader.js";
-import { panes, props, run, theme, home } from "herdr";
+import { panes, props, run, theme, home, shared, setShared } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -79,6 +79,8 @@ export default class ClaudePane extends View {
     const st = p.status;
     const motionEnabled = motionOn();
     const progKey = p.program?.key ?? p.app ?? null;
+    const canShowChat = shared("layout") === "zero-herdr" && (progKey === "codex" || p.app === "codex")
+      && p.terminal && !p.terminal.includes("/");
     if (this.loaderState) {
       const working = st === "working";
       this.loaderState.active = working;
@@ -126,6 +128,17 @@ export default class ClaudePane extends View {
           .h(24)
           .gap(2)
           .items_center()
+          .when(Boolean(canShowChat), el => el.child(div().id(`cp-chat-${pane}`)
+            .h(20).px(6).flex().items_center().rounded(6).text_color(t.muted)
+            .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Read this Codex conversation")
+            .on_mouse_down("left", (_event, cx) => {
+              cx.stop_propagation();
+              setShared("zero.chat.source", { terminal: p.terminal, opened: Date.now() });
+              run("layout.select", { stack: "main-view", child: "conversation" });
+            })
+            .on_click((_event, cx) => cx.stop_propagation())
+            .child("Chat")))
           .child(button(t, d, `cp-r-${pane}`, "split-right", "Split right", "pane.split", { direction: "right", pane }))
           .child(button(t, d, `cp-d-${pane}`, "split-down", "Split down", "pane.split", { direction: "down", pane }))
           .when(siblings > 1 || p.zoomed, (el) =>

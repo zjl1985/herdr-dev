@@ -4,9 +4,13 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 
-function chooseThread(rows, title) {
+function matchingThreads(rows, title) {
   const clean = title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
-  const matches = rows.filter(r => [r.name, r.title].filter(Boolean).some(name => clean === name || clean.startsWith(name + ' | ')));
+  return rows.filter(r => [r.name, r.title].filter(Boolean).some(name => clean === name || clean.startsWith(name + ' | ')));
+}
+
+function chooseThread(rows, title) {
+  const matches = matchingThreads(rows, title);
   if (matches.length === 1) return matches[0];
   if (matches.length > 1) {
     const sorted = [...matches].sort((a, b) => Number(b?.updated_at ?? 0) - Number(a?.updated_at ?? 0));
@@ -168,4 +172,4 @@ if (require.main === module) {
   try { console.log(JSON.stringify(readStatus(process.argv[2] || '', process.argv[3] || ''))); }
   catch { console.log(JSON.stringify({ error: 'Codex session data unavailable' })); }
 }
-module.exports = { chooseThread, parseUsage, readConfigDefaults, readConfigServiceTier, readStatus };
+module.exports = { chooseThread, matchingThreads, parseUsage, queryThreads, readConfigDefaults, readConfigServiceTier, readStatus };
